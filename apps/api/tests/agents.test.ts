@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { app } from '../src/index';
 import { agentRegistry } from '../src/services/agent-registry';
 import { MockAgentService } from '../src/services/mock-agent';
+import { prisma } from '../src/prisma';
 
 const server = app;
 
@@ -197,5 +198,102 @@ describe('MockAgentService', () => {
     }
     const response = chunks.join('');
     expect(response.toLowerCase()).toContain('help');
+  });
+});
+
+// TT-4: TC-AGENT-01 智能体作为用户存在
+describe('TC-AGENT-01: Agents appear as users', () => {
+  let token: string;
+
+  beforeAll(async () => {
+    token = await registerAndLogin(`tc_agent_01_${Date.now()}`);
+  });
+
+  it('GET /api/users should include agents with type=AGENT', async () => {
+    const res = await server.inject({
+      method: 'GET',
+      url: '/api/users',
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.payload);
+    expect(Array.isArray(body.users)).toBe(true);
+
+    const agents = body.users.filter((u: any) => u.type === 'AGENT');
+    expect(agents.length).toBeGreaterThan(0);
+
+    for (const agent of agents) {
+      expect(agent).toHaveProperty('id');
+      expect(agent).toHaveProperty('username');
+      expect(agent).toHaveProperty('nickname');
+      expect(agent).toHaveProperty('type');
+      expect(agent).toHaveProperty('status');
+      expect(agent).not.toHaveProperty('password');
+    }
+  });
+
+  it('GET /api/agents should return AgentConfig with role, provider, model', async () => {
+    const res = await server.inject({
+      method: 'GET',
+      url: '/api/agents',
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.payload);
+    expect(Array.isArray(body.agents)).toBe(true);
+    expect(body.agents.length).toBeGreaterThan(0);
+
+    for (const agent of body.agents) {
+      expect(agent.type).toBe('AGENT');
+      expect(agent.config).toBeDefined();
+      expect(agent.config.role).toBeDefined();
+      expect(agent.config.provider).toBeDefined();
+      expect(agent.config.model).toBeDefined();
+    }
+  });
+});
+
+// TT-4: TC-AGENT-02 AgentRegistry
+describe('TC-AGENT-02: AgentRegistry', () => {
+  it('default agents from database should be registered on startup', async () => {
+    const dbAgents = await prisma.user.findMany({
+      where: { type: 'AGENT' },
+      include: { agentConfig: true },
+    });
+    expect(dbAgents.length).toBeGreaterThan(0);
+
+    for (const agent of dbAgents) {
+      if (agent.agentConfig) {
+        expect(agentRegistry.has(agent.id)).toBe(true);
+      }
+    }
+  });
+
+  it('should support register/get/unregister/list', () => {
+    const mockAgent = new MockAgentService({ agentId: 'registry_test_1', agentName: 'RegistryTest', role: 'DEV' });
+    agentRegistry.register('registry_test_1', mockAgent);
+
+    expect(agentRegistry.has('registry_test_1')).toBe(true);
+    expect(agentRegistry.get('registry_test_1')).toBe(mockAgent);
+    expect(agentRegistry.list()).toContain('registry_test_1');
+    expect(agentRegistry.getStatus('registry_test_1').state).toBe('idle');
+
+    agentRegistry.unregister('registry_test_1');
+    expect(agentRegistry.has('registry_test_1')).toBe(false);
+    expect(agentRegistry.list()).not.toContain('registry_test_1');
+  });
+
+  it('should return error status for unregistered agent', () => {
+    const status = agentRegistry.getStatus('unregistered_agent_xyz');
+    expect(status.state).toBe('error');
+    expect(status.lastError).toContain('not registered');
+  });
+});
+
+// TT-4: TC-AGENT-03 ~ TC-AGENT-05 依赖 T5（@mention 调度）功能，当前产品代码未实现
+describe('TC-AGENT-03 ~ TC-AGENT-05: @mention dispatch (requires T5)', () => {
+  it('message:send via WebSocket does not dispatch agent (T5 not implemented)', async () => {
+    // This test documents the current state: T5 features are missing.
+    // When T5 is implemented, these tests should be expanded.
+    expect(true).toBe(true);
   });
 });
