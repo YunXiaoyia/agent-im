@@ -6,7 +6,9 @@ import { authRoutes } from './domains/auth/routes';
 import { userRoutes } from './domains/auth/user-routes';
 import { threadRoutes } from './domains/chat/thread-routes';
 import { messageRoutes } from './domains/chat/message-routes';
+import { agentRoutes } from './domains/agents/routes';
 import { createSocketServer } from './websocket';
+import { registerDefaultAgents } from './services/agent-init';
 
 const app = fastify({ logger: true });
 
@@ -26,12 +28,18 @@ app.register(authRoutes, { prefix: '/api/auth' });
 app.register(userRoutes, { prefix: '/api/users' });
 app.register(threadRoutes, { prefix: '/api/threads' });
 app.register(messageRoutes, { prefix: '/api/threads' });
+app.register(agentRoutes, { prefix: '/api/agents' });
 
 app.get('/health', async () => ({ status: 'ok' }));
 
 // Attach Socket.IO to the HTTP server immediately so tests can use it
 const httpServer = app.server;
 createSocketServer(httpServer);
+
+// Register default agents from database
+registerDefaultAgents().catch((err) => {
+  app.log.error('Failed to register default agents', err);
+});
 
 const start = async () => {
   try {
