@@ -6,6 +6,7 @@ import { authRoutes } from './domains/auth/routes';
 import { userRoutes } from './domains/auth/user-routes';
 import { threadRoutes } from './domains/chat/thread-routes';
 import { messageRoutes } from './domains/chat/message-routes';
+import { createSocketServer } from './websocket';
 
 const app = fastify({ logger: true });
 
@@ -27,6 +28,10 @@ app.register(threadRoutes, { prefix: '/api/threads' });
 app.register(messageRoutes, { prefix: '/api/threads' });
 
 app.get('/health', async () => ({ status: 'ok' }));
+
+// Attach Socket.IO to the HTTP server immediately so tests can use it
+const httpServer = app.server;
+createSocketServer(httpServer);
 
 const start = async () => {
   try {
