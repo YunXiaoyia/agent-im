@@ -9,11 +9,18 @@ type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents, InterServe
 
 const JWT_SECRET = process.env.JWT_SECRET || 'change-me-in-production';
 
+let ioInstance: SocketIOServer<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData> | null = null;
+
+export function getSocketServer(): SocketIOServer<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData> | null {
+  return ioInstance;
+}
+
 export function createSocketServer(httpServer: HttpServer): SocketIOServer<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData> {
   const io = new SocketIOServer<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>(httpServer, {
     cors: { origin: true, credentials: true },
     transports: ['websocket', 'polling'],
   });
+  ioInstance = io;
 
   io.use(async (socket: TypedSocket, next) => {
     try {
@@ -48,21 +55,26 @@ export function createSocketServer(httpServer: HttpServer): SocketIOServer<Clien
 
     socket.on('thread:join', async ({ threadId }) => {
       try {
+        console.log('[WS] thread:join', threadId, 'user', userId);
         const thread = await prisma.thread.findUnique({
           where: { id: threadId },
           include: { members: true },
         });
+        console.log('[WS] thread found', thread ? thread.id : null, 'members', thread?.members.map(m => m.userId));
         if (!thread) {
           socket.emit('error', { code: 'THREAD_NOT_FOUND', message: 'Thread not found' });
           return;
         }
         const isMember = thread.members.some((m) => m.userId === userId);
+        console.log('[WS] isMember', isMember, 'userId', userId);
         if (!isMember) {
           socket.emit('error', { code: 'FORBIDDEN', message: 'Not a member of this thread' });
           return;
         }
         socket.join(`thread:${threadId}`);
+        console.log('[WS] joined thread', threadId);
       } catch (err: any) {
+        console.error('[WS] thread:join error', err);
         socket.emit('error', { code: 'INTERNAL_ERROR', message: err.message || 'Internal error' });
       }
     });
@@ -73,15 +85,18 @@ export function createSocketServer(httpServer: HttpServer): SocketIOServer<Clien
 
     socket.on('message:send', async ({ threadId, content, mentions }) => {
       try {
+        console.log('[WS] message:send', threadId, 'user', userId);
         const thread = await prisma.thread.findUnique({
           where: { id: threadId },
           include: { members: true },
         });
+        console.log('[WS] message thread found', thread ? thread.id : null);
         if (!thread) {
           socket.emit('error', { code: 'THREAD_NOT_FOUND', message: 'Thread not found' });
           return;
         }
         const isMember = thread.members.some((m) => m.userId === userId);
+        console.log('[WS] message isMember', isMember);
         if (!isMember) {
           socket.emit('error', { code: 'FORBIDDEN', message: 'Not a member of this thread' });
           return;
@@ -120,8 +135,10 @@ export function createSocketServer(httpServer: HttpServer): SocketIOServer<Clien
           createdAt: message.createdAt.toISOString(),
         };
 
+        console.log('[WS] broadcasting message:new to thread', threadId);
         io.to(`thread:${threadId}`).emit('message:new', messageDto);
       } catch (err: any) {
+        console.error('[WS] message:send error', err);
         socket.emit('error', { code: 'INTERNAL_ERROR', message: err.message || 'Internal error' });
       }
     });
@@ -144,4 +161,13 @@ export function createSocketServer(httpServer: HttpServer): SocketIOServer<Clien
   });
 
   return io;
+}
+
+export async function closeSocketServer(): Promise<void> {
+  if (ioInstance) {
+    await new Promise<void>((resolve) => {
+      ioInstance!.close(() => resolve());
+    });
+    ioInstance = null;
+  }
 }
