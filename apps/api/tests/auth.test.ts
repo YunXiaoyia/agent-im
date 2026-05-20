@@ -1,26 +1,32 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll } from 'vitest';
 import { app } from '../src/index';
 
 const server = app;
 
+let testUsername: string;
+
 describe('Auth API', () => {
+  beforeAll(() => {
+    testUsername = `testuser_${Date.now()}`;
+  });
+
   it('POST /api/auth/register - should register a new user', async () => {
     const res = await server.inject({
       method: 'POST',
       url: '/api/auth/register',
-      payload: { username: 'testuser', password: 'testpass', nickname: 'Test' },
+      payload: { username: testUsername, password: 'testpass', nickname: 'Test' },
     });
     expect(res.statusCode).toBe(200);
     const body = JSON.parse(res.payload);
     expect(body.token).toBeDefined();
-    expect(body.user.username).toBe('testuser');
+    expect(body.user.username).toBe(testUsername);
   });
 
   it('POST /api/auth/register - should reject duplicate username', async () => {
     const res = await server.inject({
       method: 'POST',
       url: '/api/auth/register',
-      payload: { username: 'testuser', password: 'testpass' },
+      payload: { username: testUsername, password: 'testpass' },
     });
     expect(res.statusCode).toBe(409);
   });
@@ -29,19 +35,19 @@ describe('Auth API', () => {
     const res = await server.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { username: 'testuser', password: 'testpass' },
+      payload: { username: testUsername, password: 'testpass' },
     });
     expect(res.statusCode).toBe(200);
     const body = JSON.parse(res.payload);
     expect(body.token).toBeDefined();
-    expect(body.user.username).toBe('testuser');
+    expect(body.user.username).toBe(testUsername);
   });
 
   it('POST /api/auth/login - should reject invalid credentials', async () => {
     const res = await server.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { username: 'testuser', password: 'wrongpass' },
+      payload: { username: testUsername, password: 'wrongpass' },
     });
     expect(res.statusCode).toBe(401);
   });
@@ -50,7 +56,7 @@ describe('Auth API', () => {
     const loginRes = await server.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { username: 'testuser', password: 'testpass' },
+      payload: { username: testUsername, password: 'testpass' },
     });
     const { token } = JSON.parse(loginRes.payload);
 
@@ -61,7 +67,7 @@ describe('Auth API', () => {
     });
     expect(res.statusCode).toBe(200);
     const body = JSON.parse(res.payload);
-    expect(body.user.username).toBe('testuser');
+    expect(body.user.username).toBe(testUsername);
   });
 
   it('GET /api/auth/me - should reject without token', async () => {

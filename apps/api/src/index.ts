@@ -4,6 +4,8 @@ import jwt from '@fastify/jwt';
 import { prisma } from './prisma';
 import { authRoutes } from './domains/auth/routes';
 import { userRoutes } from './domains/auth/user-routes';
+import { threadRoutes } from './domains/chat/thread-routes';
+import { messageRoutes } from './domains/chat/message-routes';
 
 const app = fastify({ logger: true });
 
@@ -21,6 +23,8 @@ app.decorate('authenticate', async (request: any, reply: any) => {
 
 app.register(authRoutes, { prefix: '/api/auth' });
 app.register(userRoutes, { prefix: '/api/users' });
+app.register(threadRoutes, { prefix: '/api/threads' });
+app.register(messageRoutes, { prefix: '/api/threads' });
 
 app.get('/health', async () => ({ status: 'ok' }));
 
@@ -35,6 +39,8 @@ const start = async () => {
   }
 };
 
-start();
+if (require.main === module) {
+  start();
+}
 
 export { app };
