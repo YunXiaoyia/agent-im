@@ -1,0 +1,40 @@
+import fastify from 'fastify';
+import cors from '@fastify/cors';
+import jwt from '@fastify/jwt';
+import { prisma } from './prisma';
+import { authRoutes } from './domains/auth/routes';
+import { userRoutes } from './domains/auth/user-routes';
+
+const app = fastify({ logger: true });
+
+app.register(cors, { origin: true, credentials: true });
+app.register(jwt, { secret: process.env.JWT_SECRET || 'change-me-in-production' });
+
+app.decorate('authenticate', async (request: any, reply: any) => {
+  try {
+    const decoded = await request.jwtVerify();
+    request.user = decoded;
+  } catch (err) {
+    reply.status(401).send({ error: 'Unauthorized' });
+  }
+});
+
+app.register(authRoutes, { prefix: '/api/auth' });
+app.register(userRoutes, { prefix: '/api/users' });
+
+app.get('/health', async () => ({ status: 'ok' }));
+
+const start = async () => {
+  try {
+    const port = Number(process.env.PORT) || 3001;
+    await app.listen({ port, host: '0.0.0.0' });
+    app.log.info(`Server listening on ${port}`);
+  } catch (err) {
+    app.log.error(err);
+    process.exit(1);
+  }
+};
+
+start();
+
+export { app };

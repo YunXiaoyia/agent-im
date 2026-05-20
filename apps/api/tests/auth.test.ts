@@ -1,0 +1,107 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { app } from '../src/index';
+
+const server = app;
+
+describe('Auth API', () => {
+  it('POST /api/auth/register - should register a new user', async () => {
+    const res = await server.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      payload: { username: 'testuser', password: 'testpass', nickname: 'Test' },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.payload);
+    expect(body.token).toBeDefined();
+    expect(body.user.username).toBe('testuser');
+  });
+
+  it('POST /api/auth/register - should reject duplicate username', async () => {
+    const res = await server.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      payload: { username: 'testuser', password: 'testpass' },
+    });
+    expect(res.statusCode).toBe(409);
+  });
+
+  it('POST /api/auth/login - should login with valid credentials', async () => {
+    const res = await server.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { username: 'testuser', password: 'testpass' },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.payload);
+    expect(body.token).toBeDefined();
+    expect(body.user.username).toBe('testuser');
+  });
+
+  it('POST /api/auth/login - should reject invalid credentials', async () => {
+    const res = await server.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { username: 'testuser', password: 'wrongpass' },
+    });
+    expect(res.statusCode).toBe(401);
+  });
+
+  it('GET /api/auth/me - should return current user with valid token', async () => {
+    const loginRes = await server.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { username: 'testuser', password: 'testpass' },
+    });
+    const { token } = JSON.parse(loginRes.payload);
+
+    const res = await server.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.payload);
+    expect(body.user.username).toBe('testuser');
+  });
+
+  it('GET /api/auth/me - should reject without token', async () => {
+    const res = await server.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+    });
+    expect(res.statusCode).toBe(401);
+  });
+});
+
+describe('Users API', () => {
+  it('GET /api/users - should return user list', async () => {
+    const res = await server.inject({
+      method: 'GET',
+      url: '/api/users',
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.payload);
+    expect(Array.isArray(body.users)).toBe(true);
+    expect(body.users.length).toBeGreaterThan(0);
+  });
+
+  it('GET /api/users?search=alice - should filter users', async () => {
+    const res = await server.inject({
+      method: 'GET',
+      url: '/api/users?search=alice',
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.payload);
+    expect(body.users.some((u: any) => u.username === 'alice')).toBe(true);
+  });
+
+  it('GET /api/users/online - should return online users', async () => {
+    const res = await server.inject({
+      method: 'GET',
+      url: '/api/users/online',
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.payload);
+    expect(Array.isArray(body.users)).toBe(true);
+  });
+});
