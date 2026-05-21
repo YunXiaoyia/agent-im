@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "pnpm --filter api dev & pnpm --filter web dev",
     "build": "pnpm -r build",
-    "test": "pnpm -r test",
+    "test": "pnpm --filter api --filter web test",
     "test:e2e": "pnpm --filter e2e test",
     "typecheck": "pnpm -r typecheck",
     "lint": "pnpm -r lint"

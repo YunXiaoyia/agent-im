@@ -18,6 +18,7 @@ export interface AppConfig {
   jwtSecret: string;
   corsAllowlist: string[];
   port: number;
+  host: string;
 }
 
 export function getConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -27,6 +28,7 @@ export function getConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const jwtSecret = env.JWT_SECRET || DEFAULT_JWT_SECRET;
   const corsAllowlist = parseCorsAllowlist(env.CORS_ALLOWLIST);
   const port = Number(env.PORT) || 3001;
+  const host = env.HOST || (isTest ? '127.0.0.1' : '0.0.0.0');
 
   if (!isTest) {
     if (!env.JWT_SECRET || jwtSecret === DEFAULT_JWT_SECRET) {
@@ -49,6 +51,7 @@ export function getConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     jwtSecret,
     corsAllowlist,
     port,
+    host,
   };
 }
 

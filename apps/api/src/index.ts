@@ -47,9 +47,9 @@ createSocketServer(httpServer);
 
 const start = async () => {
   try {
-    const port = config.port;
-    await app.listen({ port, host: '0.0.0.0' });
-    app.log.info(`Server listening on ${port}`);
+    const { port, host } = config;
+    await app.listen({ port, host });
+    app.log.info(`Server listening on ${host}:${port}`);
   } catch (err) {
     app.log.error(err);
     process.exit(1);

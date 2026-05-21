@@ -7,8 +7,9 @@ export default defineConfig({
   retries: process.env.CI ? 2 : 0,
   workers: 1,
   reporter: 'list',
+  timeout: 120000,
   use: {
-    baseURL: 'http://localhost:5173',
+    baseURL: 'http://127.0.0.1:5173',
     trace: 'on-first-retry',
   },
   projects: [
@@ -19,14 +20,14 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: 'pnpm --filter api dev',
-      url: 'http://localhost:3001/health',
+      command: 'bash /home/yunyi/Desktop/Bytedance_cmp/agent-im/e2e/scripts/start-api.sh',
+      url: 'http://127.0.0.1:3001/health',
       reuseExistingServer: !process.env.CI,
       timeout: 120000,
     },
     {
-      command: 'pnpm --filter web dev',
-      url: 'http://localhost:5173',
+      command: 'pnpm --dir /home/yunyi/Desktop/Bytedance_cmp/agent-im --filter web dev',
+      url: 'http://127.0.0.1:5173',
       reuseExistingServer: !process.env.CI,
       timeout: 120000,
     },
