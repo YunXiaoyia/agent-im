@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeAll } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 import { app } from '../src/index';
 import { prisma } from '../src/prisma';
 import { skillRegistry, SkillRegistry, registerDefaultMockSkills } from '../src/services/skill-registry';
@@ -181,6 +183,10 @@ describe('MockAgentService with Skills', () => {
 });
 
 describe('Role Knowledge', () => {
+  const repoRoot = path.resolve(__dirname, '../../..');
+  const knowledgeRoot = path.join(repoRoot, 'skills', 'knowledge');
+  const toolsReadme = path.join(repoRoot, 'skills', 'tools', 'README.md');
+
   it('should return knowledge for all roles', () => {
     for (const role of Object.values(AgentRole)) {
       const knowledge = getRoleKnowledge(role);
@@ -188,6 +194,26 @@ describe('Role Knowledge', () => {
       expect(knowledge!.systemPrompt.length).toBeGreaterThan(0);
       expect(knowledge!.defaultSkills.length).toBeGreaterThan(0);
     }
+  });
+
+  it('should persist non-empty knowledge README files for all default roles', () => {
+    const roleDirs = ['pm', 'architect', 'dev', 'qa', 'designer'];
+
+    for (const roleDir of roleDirs) {
+      const readmePath = path.join(knowledgeRoot, roleDir, 'README.md');
+      expect(fs.existsSync(readmePath)).toBe(true);
+
+      const content = fs.readFileSync(readmePath, 'utf8').trim();
+      expect(content.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('should persist a non-empty tools mapping README', () => {
+    expect(fs.existsSync(toolsReadme)).toBe(true);
+
+    const content = fs.readFileSync(toolsReadme, 'utf8');
+    expect(content).toContain('Mock Skill handlers');
+    expect(content).toContain('未来目标工具');
   });
 
   it('should return correct default skills for PM', () => {

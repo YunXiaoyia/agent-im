@@ -255,11 +255,15 @@ describe('TC-AGENT-01: Agents appear as users', () => {
 // TT-4: TC-AGENT-02 AgentRegistry
 describe('TC-AGENT-02: AgentRegistry', () => {
   it('default agents from database should be registered on startup', async () => {
+    const defaultAgentUsernames = ['pm', 'architect', 'dev', 'qa', 'designer'];
     const dbAgents = await prisma.user.findMany({
-      where: { type: 'AGENT' },
+      where: {
+        type: 'AGENT',
+        username: { in: defaultAgentUsernames },
+      },
       include: { agentConfig: true },
     });
-    expect(dbAgents.length).toBeGreaterThan(0);
+    expect(dbAgents.length).toBe(defaultAgentUsernames.length);
 
     for (const agent of dbAgents) {
       if (agent.agentConfig) {

@@ -15,6 +15,10 @@ const app = fastify({ logger: true });
 app.register(cors, { origin: true, credentials: true });
 app.register(jwt, { secret: process.env.JWT_SECRET || 'change-me-in-production' });
 
+app.addHook('onReady', async () => {
+  await registerDefaultAgents();
+});
+
 app.decorate('authenticate', async (request: any, reply: any) => {
   try {
     const decoded = await request.jwtVerify();
@@ -35,11 +39,6 @@ app.get('/health', async () => ({ status: 'ok' }));
 // Attach Socket.IO to the HTTP server immediately so tests can use it
 const httpServer = app.server;
 createSocketServer(httpServer);
-
-// Register default agents from database
-registerDefaultAgents().catch((err) => {
-  app.log.error('Failed to register default agents', err);
-});
 
 const start = async () => {
   try {
