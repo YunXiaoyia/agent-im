@@ -7,6 +7,7 @@ export interface MockAgentOptions {
   presetResponses?: string[];
   streamChunks?: boolean;
   chunkDelayMs?: number;
+  a2aStrategy?: 'serial' | 'parallel' | 'none';
 }
 
 export class MockAgentService implements AgentService {
@@ -39,6 +40,12 @@ export class MockAgentService implements AgentService {
           await this.delay(this.options.chunkDelayMs || 50);
           yield { type: 'text', content: chunk };
         }
+      }
+
+      // PM role can trigger A2A handoff when depth allows and other agents are available
+      const a2aMsg = this.pickA2AHandoff(context);
+      if (a2aMsg) {
+        yield a2aMsg;
       }
 
       yield { type: 'done' };
@@ -101,6 +108,40 @@ export class MockAgentService implements AgentService {
       }
     }
     return chunks.length > 0 ? chunks : [text];
+  }
+
+  private pickA2AHandoff(context: ChatContext): AgentMessage | null {
+    // Only PM role triggers A2A handoff in mock mode
+    if (this.options.role !== 'PM') return null;
+    // Respect max cascade depth = 1 (depth 0 -> can handoff, depth >=1 -> cannot)
+    if (context.depth >= 1) return null;
+    // Need other available agents
+    const otherAgents = context.availableAgents.filter((id) => id !== this.options.agentId);
+    if (otherAgents.length === 0) return null;
+
+    const strategy = this.options.a2aStrategy || 'serial';
+    const targetAgentId = otherAgents[0];
+
+    if (strategy === 'serial') {
+      return {
+        type: 'a2a_handoff',
+        targetAgentId,
+        message: `Serial handoff to ${targetAgentId} from PM ${this.options.agentName}`,
+      };
+    }
+
+    if (strategy === 'parallel') {
+      // In parallel mode, handoff to all other agents by yielding multiple a2a_handoff messages
+      // However AgentMessage type only supports single target per message.
+      // We return the first one here; dispatcher can treat it as parallel signal.
+      return {
+        type: 'a2a_handoff',
+        targetAgentId,
+        message: `Parallel handoff to ${targetAgentId} from PM ${this.options.agentName}`,
+      };
+    }
+
+    return null;
   }
 
   private delay(ms: number): Promise<void> {

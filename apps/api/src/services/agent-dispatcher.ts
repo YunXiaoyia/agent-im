@@ -231,26 +231,61 @@ async function runAgentInvocation(
 
     // Handle A2A handoff if depth < 1
     if (hasA2a && a2aTarget && depth < 1) {
-      io?.to(`thread:${threadId}`).emit('agent:a2a', {
-        fromAgentId: agentUserId,
-        toAgentId: a2aTarget,
-        threadId,
-        content: a2aMessage || '',
-      });
+      // Determine strategy from agent config (default serial)
+      const agentConfig = await prisma.agentConfig.findUnique({ where: { userId: agentUserId } });
+      const strategy = (agentConfig?.parameters ? JSON.parse(agentConfig.parameters)?.a2aStrategy : null) || 'serial';
 
-      // Ensure target is in thread
-      const targetUser = await prisma.user.findUnique({ where: { id: a2aTarget } });
-      if (targetUser && targetUser.type === 'AGENT') {
-        const isMember = await prisma.threadMember.findUnique({
-          where: { threadId_userId: { threadId, userId: a2aTarget } },
-        });
-        if (!isMember) {
-          await prisma.threadMember.create({
-            data: { threadId, userId: a2aTarget },
+      const otherAgents = availableAgents.filter((id) => id !== agentUserId);
+
+      if (strategy === 'parallel' && otherAgents.length > 0) {
+        // Parallel: dispatch to all other agents simultaneously
+        for (const targetId of otherAgents) {
+          io?.to(`thread:${threadId}`).emit('agent:a2a', {
+            fromAgentId: agentUserId,
+            toAgentId: targetId,
+            threadId,
+            content: a2aMessage || '',
           });
-        }
 
-        await runAgentInvocation(a2aTarget, targetUser.nickname || targetUser.username, threadId, agentUserId, availableAgents, depth + 1);
+          const targetUser = await prisma.user.findUnique({ where: { id: targetId } });
+          if (targetUser && targetUser.type === 'AGENT') {
+            const isMember = await prisma.threadMember.findUnique({
+              where: { threadId_userId: { threadId, userId: targetId } },
+            });
+            if (!isMember) {
+              await prisma.threadMember.create({
+                data: { threadId, userId: targetId },
+              });
+            }
+
+            // Fire-and-forget parallel invocation
+            runAgentInvocation(targetId, targetUser.nickname || targetUser.username, threadId, agentUserId, availableAgents, depth + 1).catch((err: any) => {
+              console.error('[AgentDispatcher] Parallel A2A invocation error:', err);
+            });
+          }
+        }
+      } else {
+        // Serial: dispatch only to the specified target
+        io?.to(`thread:${threadId}`).emit('agent:a2a', {
+          fromAgentId: agentUserId,
+          toAgentId: a2aTarget,
+          threadId,
+          content: a2aMessage || '',
+        });
+
+        const targetUser = await prisma.user.findUnique({ where: { id: a2aTarget } });
+        if (targetUser && targetUser.type === 'AGENT') {
+          const isMember = await prisma.threadMember.findUnique({
+            where: { threadId_userId: { threadId, userId: a2aTarget } },
+          });
+          if (!isMember) {
+            await prisma.threadMember.create({
+              data: { threadId, userId: a2aTarget },
+            });
+          }
+
+          await runAgentInvocation(a2aTarget, targetUser.nickname || targetUser.username, threadId, agentUserId, availableAgents, depth + 1);
+        }
       }
     }
   } catch (err: any) {
