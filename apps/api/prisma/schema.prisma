@@ -23,6 +23,10 @@ model User {
   sentMessages         Message[]
   agentSkills          AgentSkill[]
   auditLogs            AuditLog[]
+  initiatedCollaborations CollaborationRun[] @relation("CollaborationRunInitiator")
+  callbackCollaborations CollaborationRun[] @relation("CollaborationRunCallback")
+  canceledCollaborations CollaborationRun[] @relation("CollaborationRunCanceledBy")
+  collaborationParticipants CollaborationParticipant[]
   ownedInvocations     AgentInvocation[] @relation("AgentInvocationAgentUser")
   triggeredInvocations AgentInvocation[] @relation("AgentInvocationTriggerUser")
   canceledInvocations  AgentInvocation[] @relation("AgentInvocationCanceledByUser")
@@ -56,6 +60,7 @@ model Thread {
   members     ThreadMember[]
   messages    Message[]
   invocations AgentInvocation[]
+  collaborations CollaborationRun[]
 
   @@map("threads")
 }
@@ -98,6 +103,7 @@ model AgentInvocation {
   threadId             String
   agentUserId          String
   sourceMessageId      String
+  collaborationId      String?
   parentInvocationId   String?
   rootInvocationId     String
   depth                Int      @default(0)
@@ -116,18 +122,75 @@ model AgentInvocation {
   thread             Thread            @relation(fields: [threadId], references: [id], onDelete: Cascade)
   agentUser          User              @relation("AgentInvocationAgentUser", fields: [agentUserId], references: [id], onDelete: Cascade)
   sourceMessage      Message           @relation("SourceMessageInvocation", fields: [sourceMessageId], references: [id], onDelete: Cascade)
+  collaboration      CollaborationRun? @relation("CollaborationRunInvocation", fields: [collaborationId], references: [id], onDelete: SetNull)
   placeholderMessage Message?          @relation("OutputMessageInvocation", fields: [placeholderMessageId], references: [id], onDelete: SetNull)
   errorMessageRef    Message?          @relation("ErrorMessageInvocation", fields: [errorMessageId], references: [id], onDelete: SetNull)
   triggerUser        User?             @relation("AgentInvocationTriggerUser", fields: [triggerUserId], references: [id], onDelete: SetNull)
   canceledBy         User?             @relation("AgentInvocationCanceledByUser", fields: [canceledById], references: [id], onDelete: SetNull)
   parentInvocation   AgentInvocation?  @relation("AgentInvocationHierarchy", fields: [parentInvocationId], references: [id], onDelete: SetNull)
   childInvocations   AgentInvocation[] @relation("AgentInvocationHierarchy")
+  collaborationParticipant CollaborationParticipant? @relation("CollaborationParticipantInvocation")
 
   @@index([threadId, createdAt])
   @@index([agentUserId, state, createdAt])
   @@index([sourceMessageId])
   @@index([parentInvocationId])
+  @@index([collaborationId])
   @@map("agent_invocations")
+}
+
+model CollaborationRun {
+  id                 String   @id @default(uuid())
+  threadId           String
+  initiatorId        String
+  callbackToId       String
+  question           String
+  context            String?
+  triggerType        String
+  searchEvidenceRefs String?
+  overrideReason     String?
+  idempotencyKey     String
+  timeoutMs          Int?
+  state              String   @default("PENDING")
+  errorMessage       String?
+  canceledById       String?
+  createdAt          DateTime @default(now())
+  startedAt          DateTime?
+  finishedAt         DateTime?
+  canceledAt         DateTime?
+  updatedAt          DateTime @updatedAt
+
+  thread        Thread                   @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  initiator     User                     @relation("CollaborationRunInitiator", fields: [initiatorId], references: [id], onDelete: Cascade)
+  callbackTo    User                     @relation("CollaborationRunCallback", fields: [callbackToId], references: [id], onDelete: Cascade)
+  canceledBy    User?                    @relation("CollaborationRunCanceledBy", fields: [canceledById], references: [id], onDelete: SetNull)
+  participants CollaborationParticipant[]
+  invocations   AgentInvocation[]        @relation("CollaborationRunInvocation")
+
+  @@unique([threadId, initiatorId, idempotencyKey])
+  @@index([threadId, state, createdAt])
+  @@index([initiatorId, createdAt])
+  @@map("collaboration_runs")
+}
+
+model CollaborationParticipant {
+  id              String   @id @default(uuid())
+  collaborationId String
+  targetUserId    String
+  invocationId    String?  @unique
+  state           String   @default("PENDING")
+  errorMessage    String?
+  createdAt       DateTime @default(now())
+  startedAt       DateTime?
+  finishedAt      DateTime?
+
+  collaboration CollaborationRun @relation(fields: [collaborationId], references: [id], onDelete: Cascade)
+  targetUser   User              @relation(fields: [targetUserId], references: [id], onDelete: Cascade)
+  invocation   AgentInvocation?  @relation("CollaborationParticipantInvocation", fields: [invocationId], references: [id], onDelete: SetNull)
+
+  @@unique([collaborationId, targetUserId])
+  @@index([collaborationId, state, createdAt])
+  @@map("collaboration_participants")
 }
 
 model Skill {

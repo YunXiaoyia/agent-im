@@ -5,6 +5,7 @@ import { AgentInvocationOrigin, ClientToServerEvents, InterServerEvents, ServerT
 import { getConfig } from '../config';
 import { createAuditLog } from '../services/audit-log';
 import { cancelInvocation, getInvocation, sendUserMessage } from '../services/agent-dispatcher';
+import { cancelCollaborationRun, createCollaborationRun } from '../services/collaboration-service';
 import { registerPresenceConnection, unregisterPresenceConnection } from '../services/presence';
 import { assertThreadMember } from '../services/thread-access';
 
@@ -228,6 +229,50 @@ export async function registerSocketConnection(io: SocketServerEmitter, socket: 
       });
     } catch (err: any) {
       console.error('[WS] invocation:cancel error', err);
+      socket.emitToClient('error', { code: 'INTERNAL_ERROR', message: err.message || 'Internal error' });
+    }
+  });
+
+  socket.onClientEvent('collaboration:start', async (payload) => {
+    try {
+      const access = await assertThreadMember(payload.threadId, userId);
+      if (!access.ok) {
+        socket.emitToClient('error', {
+          code: access.statusCode === 404 ? 'THREAD_NOT_FOUND' : 'FORBIDDEN',
+          message: access.error,
+        });
+        return;
+      }
+
+      const result = await createCollaborationRun({
+        threadId: payload.threadId,
+        initiatorId: userId,
+        targets: payload.targets || [],
+        question: payload.question,
+        callbackTo: payload.callbackTo,
+        context: payload.context,
+        triggerType: payload.triggerType as any,
+        searchEvidenceRefs: payload.searchEvidenceRefs || [],
+        overrideReason: payload.overrideReason,
+        idempotencyKey: payload.idempotencyKey,
+        timeoutMs: payload.timeoutMs,
+      });
+
+      socket.emitToClient('collaboration:update', { collaboration: result.collaboration });
+    } catch (err: any) {
+      socket.emitToClient('error', { code: 'INTERNAL_ERROR', message: err.message || 'Internal error' });
+    }
+  });
+
+  socket.onClientEvent('collaboration:cancel', async ({ collaborationId }) => {
+    try {
+      const collaboration = await cancelCollaborationRun(collaborationId, userId);
+      if (!collaboration) {
+        socket.emitToClient('error', { code: 'COLLABORATION_NOT_FOUND', message: 'Collaboration not found' });
+        return;
+      }
+      socket.emitToClient('collaboration:update', { collaboration });
+    } catch (err: any) {
       socket.emitToClient('error', { code: 'INTERNAL_ERROR', message: err.message || 'Internal error' });
     }
   });

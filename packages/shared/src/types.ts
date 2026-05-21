@@ -43,6 +43,34 @@ export enum AgentInvocationOrigin {
   REST = 'REST',
   WS = 'WS',
   A2A = 'A2A',
+  COLLABORATION = 'COLLABORATION',
+}
+
+export enum CollaborationRunState {
+  PENDING = 'PENDING',
+  RUNNING = 'RUNNING',
+  COMPLETED = 'COMPLETED',
+  PARTIAL = 'PARTIAL',
+  TIMED_OUT = 'TIMED_OUT',
+  FAILED = 'FAILED',
+  CANCELED = 'CANCELED',
+}
+
+export enum CollaborationTriggerType {
+  MANUAL = 'manual',
+  HIGH_IMPACT = 'high_impact',
+  CROSS_DOMAIN = 'cross_domain',
+  UNCERTAIN = 'uncertain',
+  INFO_GAP = 'info_gap',
+}
+
+export enum CollaborationParticipantState {
+  PENDING = 'PENDING',
+  RUNNING = 'RUNNING',
+  COMPLETED = 'COMPLETED',
+  FAILED = 'FAILED',
+  TIMED_OUT = 'TIMED_OUT',
+  CANCELED = 'CANCELED',
 }
 
 export interface UserDTO {
@@ -208,6 +236,7 @@ export interface AgentInvocationDTO {
   threadId: string;
   agentUserId: string;
   sourceMessageId: string;
+  collaborationId: string | null;
   parentInvocationId: string | null;
   rootInvocationId: string;
   depth: number;
@@ -221,4 +250,39 @@ export interface AgentInvocationDTO {
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+}
+
+export interface CollaborationParticipantDTO {
+  id: string;
+  collaborationId: string;
+  targetUserId: string;
+  state: CollaborationParticipantState;
+  errorMessage: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  targetUser: UserDTO;
+  invocation: AgentInvocationDTO | null;
+}
+
+export interface CollaborationRunDTO {
+  id: string;
+  threadId: string;
+  initiatorId: string;
+  callbackToId: string;
+  question: string;
+  context: string | null;
+  triggerType: CollaborationTriggerType;
+  searchEvidenceRefs: string[];
+  overrideReason: string | null;
+  idempotencyKey: string;
+  timeoutMs: number | null;
+  state: CollaborationRunState;
+  errorMessage: string | null;
+  canceledById: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  canceledAt: string | null;
+  participants: CollaborationParticipantDTO[];
 }

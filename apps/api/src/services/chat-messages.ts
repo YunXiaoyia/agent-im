@@ -42,6 +42,7 @@ export function buildInvocationDto(invocation: {
   threadId: string;
   agentUserId: string;
   sourceMessageId: string;
+  collaborationId: string | null;
   parentInvocationId: string | null;
   rootInvocationId: string;
   depth: number;
@@ -61,6 +62,7 @@ export function buildInvocationDto(invocation: {
     threadId: invocation.threadId,
     agentUserId: invocation.agentUserId,
     sourceMessageId: invocation.sourceMessageId,
+    collaborationId: invocation.collaborationId,
     parentInvocationId: invocation.parentInvocationId,
     rootInvocationId: invocation.rootInvocationId,
     depth: invocation.depth,

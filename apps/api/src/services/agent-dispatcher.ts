@@ -5,6 +5,7 @@ import { agentRegistry } from './agent-registry';
 import { createAuditLog } from './audit-log';
 import { agentRuntimeRegistry } from './agent-runtime';
 import { buildInvocationDto, buildMessageDto, createSystemMessage } from './chat-messages';
+import { notifyInvocationFinalized } from './invocation-observer';
 import {
   findInvocationById,
   findInvocationByIdempotencyKey,
@@ -24,6 +25,7 @@ export interface DispatchContext {
   threadId: string;
   senderId: string;
   sourceMessageId: string;
+  collaborationId?: string | null;
   content: string;
   mentions: string[];
   origin: AgentInvocationOrigin;
@@ -296,19 +298,24 @@ async function finalizeInvocation(
   runtimeInvocations.delete(invocationId);
   const dto = buildInvocationDto(updated);
   emitInvocationUpdate(io, dto);
+  void notifyInvocationFinalized(dto);
   return dto;
 }
 
-async function createInvocationRecord(input: {
+export async function createInvocationRecord(input: {
   threadId: string;
   agentUserId: string;
   sourceMessageId: string;
+  collaborationId?: string | null;
   triggerUserId: string;
   parentInvocationId?: string | null;
   depth: number;
   origin: AgentInvocationOrigin;
 }) {
-  const idempotencyKey = createInvocationIdempotencyKey(input.sourceMessageId, input.agentUserId, input.parentInvocationId);
+  const idempotencySeed = input.collaborationId
+    ? `${input.collaborationId}:${input.sourceMessageId}`
+    : input.sourceMessageId;
+  const idempotencyKey = createInvocationIdempotencyKey(idempotencySeed, input.agentUserId, input.parentInvocationId);
   const invocationId = randomUUID();
   const rootInvocationId = input.parentInvocationId
     ? (await findInvocationById(input.parentInvocationId))?.rootInvocationId || input.parentInvocationId
@@ -325,6 +332,7 @@ async function createInvocationRecord(input: {
     threadId: input.threadId,
     agentUserId: input.agentUserId,
     sourceMessageId: input.sourceMessageId,
+    collaborationId: input.collaborationId ?? null,
     parentInvocationId: input.parentInvocationId ?? null,
     rootInvocationId,
     depth: input.depth,
@@ -391,7 +399,7 @@ async function loadInvocationContext(invocationId: string): Promise<InvocationCo
   };
 }
 
-async function dispatchSingleInvocation(invocationId: string) {
+export async function dispatchSingleInvocation(invocationId: string) {
   const io = getSocketServer();
   const { invocation, agentUser, sourceMessage, thread } = await loadInvocationContext(invocationId);
 
@@ -514,7 +522,7 @@ async function dispatchSingleInvocation(invocationId: string) {
 
     const completed = await finalizeInvocation(invocation.id, AgentInvocationState.COMPLETED);
 
-    if (completed && invocation.depth < 1 && a2aHandoffs.length > 0) {
+    if (completed && invocation.depth < 1 && invocation.origin !== AgentInvocationOrigin.COLLABORATION && a2aHandoffs.length > 0) {
       const agentConfig = await prisma.agentConfig.findUnique({ where: { userId: invocation.agentUserId } });
       const strategy = (agentConfig?.parameters ? JSON.parse(agentConfig.parameters)?.a2aStrategy : null) || 'serial';
       const handoffs =
@@ -551,6 +559,7 @@ async function dispatchSingleInvocation(invocationId: string) {
           threadId: invocation.threadId,
           agentUserId: handoff.targetAgentId,
           sourceMessageId: placeholder.id,
+          collaborationId: invocation.collaborationId,
           triggerUserId: invocation.agentUserId,
           parentInvocationId: invocation.id,
           depth: invocation.depth + 1,

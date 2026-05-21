@@ -5,6 +5,7 @@ export type InvocationRow = {
   threadId: string;
   agentUserId: string;
   sourceMessageId: string;
+  collaborationId: string | null;
   parentInvocationId: string | null;
   rootInvocationId: string;
   depth: number;
@@ -52,7 +53,7 @@ export async function listInvocationsBySourceMessage(sourceMessageId: string): P
 export async function insertInvocationRow(input: InvocationRow): Promise<void> {
   await prisma.$executeRaw`
     INSERT INTO agent_invocations (
-      id, threadId, agentUserId, sourceMessageId, parentInvocationId, rootInvocationId,
+      id, threadId, agentUserId, sourceMessageId, collaborationId, parentInvocationId, rootInvocationId,
       depth, origin, state, placeholderMessageId, errorMessageId, triggerUserId, canceledById,
       idempotencyKey, errorMessage, createdAt, startedAt, finishedAt
     )
@@ -61,6 +62,7 @@ export async function insertInvocationRow(input: InvocationRow): Promise<void> {
       ${input.threadId},
       ${input.agentUserId},
       ${input.sourceMessageId},
+      ${input.collaborationId},
       ${input.parentInvocationId},
       ${input.rootInvocationId},
       ${input.depth},

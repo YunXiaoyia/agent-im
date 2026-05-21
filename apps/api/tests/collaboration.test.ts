@@ -1,0 +1,493 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { AgentMessage, AgentService, AgentStatus, ChatContext } from '@agent-im/shared';
+import { app } from '../src/index';
+import { prisma } from '../src/prisma';
+import { agentRegistry } from '../src/services/agent-registry';
+import { createMemorySocketServer, MemorySocket } from './helpers/socketHarness';
+
+const server = app;
+
+async function registerAndLogin(username: string) {
+  await server.inject({
+    method: 'POST',
+    url: '/api/auth/register',
+    payload: { username, password: 'testpass', nickname: username },
+  });
+  const res = await server.inject({
+    method: 'POST',
+    url: '/api/auth/login',
+    payload: { username, password: 'testpass' },
+  });
+  return JSON.parse(res.payload).token as string;
+}
+
+function waitForMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitForCondition(predicate: () => Promise<boolean> | boolean, timeoutMs = 5000, intervalMs = 50) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    if (await predicate()) {
+      return;
+    }
+    await waitForMs(intervalMs);
+  }
+  throw new Error(`Condition not met within ${timeoutMs}ms`);
+}
+
+class ControlledAgentService implements AgentService {
+  private status: AgentStatus = { state: 'idle' };
+
+  constructor(
+    private readonly options: {
+      text?: string;
+      delayMs?: number;
+      fail?: boolean;
+      waitUntilAbort?: boolean;
+    }
+  ) {}
+
+  async *invoke(context: ChatContext): AsyncIterable<AgentMessage> {
+    this.status = { state: 'busy' };
+    try {
+      if (this.options.waitUntilAbort) {
+        while (!context.abortSignal?.aborted) {
+          await waitForMs(this.options.delayMs ?? 25);
+        }
+        return;
+      }
+
+      await waitForMs(this.options.delayMs ?? 25);
+      if (this.options.fail) {
+        throw new Error('controlled failure');
+      }
+
+      if (this.options.text) {
+        yield { type: 'text', content: this.options.text };
+      }
+
+      yield { type: 'done' };
+    } finally {
+      this.status = { state: 'idle' };
+    }
+  }
+
+  getStatus(): AgentStatus {
+    return this.status;
+  }
+}
+
+describe('TT-13 Collaboration orchestration', () => {
+  const socketServer = createMemorySocketServer();
+  const sockets: MemorySocket[] = [];
+  let aliceToken: string;
+  let aliceId: string;
+
+  async function createSocket(token: string) {
+    const socket = new MemorySocket(socketServer, token);
+    sockets.push(socket);
+    await socket.start();
+    return socket;
+  }
+
+  async function createThreadWithMembers(memberIds: string[]) {
+    const res = await server.inject({
+      method: 'POST',
+      url: '/api/threads',
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: { type: 'GROUP', name: `collab-${Date.now()}`, memberIds },
+    });
+    expect(res.statusCode).toBe(201);
+    return JSON.parse(res.payload).thread.id as string;
+  }
+
+  beforeAll(async () => {
+    aliceToken = await registerAndLogin(`alice_collab_${Date.now()}`);
+    const meRes = await server.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: { authorization: `Bearer ${aliceToken}` },
+    });
+    aliceId = JSON.parse(meRes.payload).user.id;
+  });
+
+  afterEach(async () => {
+    for (const socket of sockets.splice(0, sockets.length)) {
+      await socket.disconnect();
+    }
+    delete process.env.AGENT_INVOCATION_TIMEOUT_MS;
+  });
+
+  afterAll(async () => {
+    for (const socket of sockets.splice(0, sockets.length)) {
+      await socket.disconnect();
+    }
+  });
+
+  it('should create collaboration, fan out invocations, and emit collaboration:update', async () => {
+    const agents = await prisma.user.findMany({ where: { type: 'AGENT' }, orderBy: { createdAt: 'asc' } });
+    const targets = agents.slice(0, 2);
+    expect(targets.length).toBe(2);
+
+    for (const [index, agent] of targets.entries()) {
+      agentRegistry.register(agent.id, new ControlledAgentService({ text: `result-${index + 1}`, delayMs: 30 }));
+    }
+
+    const threadId = await createThreadWithMembers([targets[0].id, targets[1].id]);
+    const socket = await createSocket(aliceToken);
+    await socket.emitClientEvent('thread:join', { threadId });
+
+    const collaborationEvents: any[] = [];
+    socket.onServerEvent('collaboration:update', (payload) => collaborationEvents.push(payload));
+
+    const res = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/collaborations`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: {
+        targets: targets.map((agent) => agent.id),
+        question: 'Plan release',
+        callbackTo: aliceId,
+        triggerType: 'manual',
+        idempotencyKey: `collab-${Date.now()}`,
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    const { collaboration } = JSON.parse(res.payload);
+    expect(collaboration.participants).toHaveLength(2);
+
+    await waitForCondition(async () => {
+      const latest = await server.inject({
+        method: 'GET',
+        url: `/api/collaborations/${collaboration.id}`,
+        headers: { authorization: `Bearer ${aliceToken}` },
+      });
+      const body = JSON.parse(latest.payload);
+      return body.collaboration.state === 'COMPLETED';
+    }, 10000);
+
+    expect(collaborationEvents.length).toBeGreaterThan(0);
+    const finalRes = await server.inject({
+      method: 'GET',
+      url: `/api/collaborations/${collaboration.id}`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+    });
+    const finalBody = JSON.parse(finalRes.payload);
+    expect(finalBody.collaboration.state).toBe('COMPLETED');
+    expect(finalBody.collaboration.participants.every((participant: any) => participant.invocation?.state === 'COMPLETED')).toBe(true);
+
+    const summaryMessage = await prisma.message.findFirst({
+      where: { threadId, type: 'SYSTEM', content: { contains: 'Collaboration COMPLETED' } },
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(summaryMessage?.content).toContain('COMPLETED');
+  });
+
+  it('should deduplicate collaboration requests by idempotencyKey', async () => {
+    const agents = await prisma.user.findMany({ where: { type: 'AGENT' }, orderBy: { createdAt: 'asc' } });
+    const target = agents[0];
+    agentRegistry.register(target.id, new ControlledAgentService({ text: 'idempotent', delayMs: 20 }));
+
+    const threadId = await createThreadWithMembers([target.id]);
+    const payload = {
+      targets: [target.id],
+      question: 'Review design',
+      callbackTo: aliceId,
+      triggerType: 'manual',
+      idempotencyKey: 'collab-idem-key',
+    };
+
+    const first = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/collaborations`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload,
+    });
+    const second = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/collaborations`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload,
+    });
+
+    expect(first.statusCode).toBe(201);
+    expect(second.statusCode).toBe(200);
+
+    const firstBody = JSON.parse(first.payload);
+    const secondBody = JSON.parse(second.payload);
+    expect(secondBody.collaboration.id).toBe(firstBody.collaboration.id);
+
+    const runCount = await prisma.$queryRaw<Array<{ count: number }>>`
+      SELECT COUNT(*) AS count
+      FROM collaboration_runs
+      WHERE threadId = ${threadId}
+        AND idempotencyKey = ${payload.idempotencyKey}
+    `;
+    expect(Number(runCount[0].count)).toBe(1);
+  });
+
+  it('should reject more than three targets and targets outside the thread', async () => {
+    const agents = await prisma.user.findMany({ where: { type: 'AGENT' }, orderBy: { createdAt: 'asc' } });
+    const threadId = await createThreadWithMembers([agents[0].id, agents[1].id, agents[2].id]);
+
+    const tooMany = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/collaborations`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: {
+        targets: agents.slice(0, 4).map((agent) => agent.id),
+        question: 'Too many',
+        callbackTo: aliceId,
+        triggerType: 'manual',
+      },
+    });
+    expect(tooMany.statusCode).toBe(400);
+
+    const notMember = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/collaborations`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: {
+        targets: [agents[4].id],
+        question: 'Not member',
+        callbackTo: aliceId,
+        triggerType: 'manual',
+      },
+    });
+    expect(notMember.statusCode).toBe(403);
+  });
+
+  it('should support partial success and keep completed participant results on timeout', async () => {
+    const agents = await prisma.user.findMany({ where: { type: 'AGENT' }, orderBy: { createdAt: 'asc' } });
+    const successAgent = agents[0];
+    const slowAgent = agents[1];
+    agentRegistry.register(successAgent.id, new ControlledAgentService({ text: 'fast-ok', delayMs: 20 }));
+    agentRegistry.register(slowAgent.id, new ControlledAgentService({ waitUntilAbort: true, delayMs: 20 }));
+
+    const threadId = await createThreadWithMembers([successAgent.id, slowAgent.id]);
+    const res = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/collaborations`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: {
+        targets: [successAgent.id, slowAgent.id],
+        question: 'Split work',
+        callbackTo: aliceId,
+        triggerType: 'manual',
+        timeoutMs: 80,
+      },
+    });
+
+    expect(res.statusCode).toBe(201);
+    const { collaboration } = JSON.parse(res.payload);
+
+    await waitForCondition(async () => {
+      const latest = await server.inject({
+        method: 'GET',
+        url: `/api/collaborations/${collaboration.id}`,
+        headers: { authorization: `Bearer ${aliceToken}` },
+      });
+      const body = JSON.parse(latest.payload);
+      return ['PARTIAL', 'TIMED_OUT'].includes(body.collaboration.state);
+    }, 10000);
+
+    const latest = await server.inject({
+      method: 'GET',
+      url: `/api/collaborations/${collaboration.id}`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+    });
+    const body = JSON.parse(latest.payload);
+    expect(body.collaboration.participants.some((participant: any) => participant.state === 'COMPLETED')).toBe(true);
+    expect(body.collaboration.participants.some((participant: any) => participant.state !== 'COMPLETED')).toBe(true);
+  });
+
+  it('should allow cancellation and preserve finished participant results', async () => {
+    const agents = await prisma.user.findMany({ where: { type: 'AGENT' }, orderBy: { createdAt: 'asc' } });
+    const slowAgent = agents[0];
+    const doneAgent = agents[1];
+    agentRegistry.register(slowAgent.id, new ControlledAgentService({ waitUntilAbort: true, delayMs: 20 }));
+    agentRegistry.register(doneAgent.id, new ControlledAgentService({ text: 'done', delayMs: 20 }));
+
+    const threadId = await createThreadWithMembers([slowAgent.id, doneAgent.id]);
+    const res = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/collaborations`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: {
+        targets: [slowAgent.id, doneAgent.id],
+        question: 'Cancel me',
+        callbackTo: aliceId,
+        triggerType: 'manual',
+      },
+    });
+    const { collaboration } = JSON.parse(res.payload);
+
+    await waitForCondition(async () => {
+      const latest = await server.inject({
+        method: 'GET',
+        url: `/api/collaborations/${collaboration.id}`,
+        headers: { authorization: `Bearer ${aliceToken}` },
+      });
+      const body = JSON.parse(latest.payload);
+      return body.collaboration.participants.some((participant: any) => participant.state === 'RUNNING');
+    }, 5000);
+
+    const cancelRes = await server.inject({
+      method: 'POST',
+      url: `/api/collaborations/${collaboration.id}/cancel`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+    });
+    expect(cancelRes.statusCode).toBe(200);
+
+    await waitForCondition(async () => {
+      const latest = await server.inject({
+        method: 'GET',
+        url: `/api/collaborations/${collaboration.id}`,
+        headers: { authorization: `Bearer ${aliceToken}` },
+      });
+      const body = JSON.parse(latest.payload);
+      return body.collaboration.state === 'CANCELED';
+    }, 10000);
+  });
+
+  it('should cancel collaboration through websocket', async () => {
+    const agents = await prisma.user.findMany({ where: { type: 'AGENT' }, orderBy: { createdAt: 'asc' } });
+    const target = agents[0];
+    agentRegistry.register(target.id, new ControlledAgentService({ waitUntilAbort: true, delayMs: 20 }));
+    const threadId = await createThreadWithMembers([target.id]);
+    const socket = await createSocket(aliceToken);
+    await socket.emitClientEvent('thread:join', { threadId });
+
+    const res = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/collaborations`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: {
+        targets: [target.id],
+        question: 'Cancel over ws',
+        callbackTo: aliceId,
+        triggerType: 'manual',
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    const { collaboration } = JSON.parse(res.payload);
+    await socket.emitClientEvent('collaboration:cancel', { collaborationId: collaboration.id });
+
+    await waitForCondition(async () => {
+      const latest = await server.inject({
+        method: 'GET',
+        url: `/api/collaborations/${collaboration.id}`,
+        headers: { authorization: `Bearer ${aliceToken}` },
+      });
+      const body = JSON.parse(latest.payload);
+      return body.collaboration.state === 'CANCELED';
+    }, 10000);
+  });
+
+  it('should reject collaboration creation when callbackTo is not thread member', async () => {
+    const agents = await prisma.user.findMany({ where: { type: 'AGENT' }, orderBy: { createdAt: 'asc' } });
+    const target = agents[0];
+    agentRegistry.register(target.id, new ControlledAgentService({ text: 'ok' }));
+    const outsiderToken = await registerAndLogin(`outsider_${Date.now()}`);
+    const outsiderMe = await server.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: { authorization: `Bearer ${outsiderToken}` },
+    });
+    const outsiderId = JSON.parse(outsiderMe.payload).user.id;
+
+    const threadId = await createThreadWithMembers([target.id]);
+    const res = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/collaborations`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: {
+        targets: [target.id],
+        question: 'Forbidden callback',
+        callbackTo: outsiderId,
+        triggerType: 'manual',
+      },
+    });
+
+    expect(res.statusCode).toBe(403);
+  });
+
+  it('should reject evidence-sensitive collaboration without refs or override reason', async () => {
+    const agents = await prisma.user.findMany({ where: { type: 'AGENT' }, orderBy: { createdAt: 'asc' } });
+    const target = agents[0];
+    agentRegistry.register(target.id, new ControlledAgentService({ text: 'ok' }));
+    const threadId = await createThreadWithMembers([target.id]);
+
+    const res = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/collaborations`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: {
+        targets: [target.id],
+        question: 'High impact task',
+        callbackTo: aliceId,
+        triggerType: 'high_impact',
+      },
+    });
+
+    expect(res.statusCode).toBe(400);
+
+    const allowed = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/collaborations`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: {
+        targets: [target.id],
+        question: 'High impact task with evidence',
+        callbackTo: aliceId,
+        triggerType: 'high_impact',
+        searchEvidenceRefs: ['search-result-1'],
+      },
+    });
+    expect(allowed.statusCode).toBe(201);
+
+    const override = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/collaborations`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: {
+        targets: [target.id],
+        question: 'High impact task with override',
+        callbackTo: aliceId,
+        triggerType: 'high_impact',
+        overrideReason: 'manual review already completed',
+      },
+    });
+    expect(override.statusCode).toBe(201);
+
+    const audit = await prisma.$queryRaw<Array<{ metadata: string | null }>>`
+      SELECT metadata
+      FROM audit_logs
+      WHERE action = ${'collaboration.create'}
+      ORDER BY createdAt DESC
+      LIMIT 5
+    `;
+    expect(audit.some((row) => row.metadata?.includes('manual review already completed'))).toBe(true);
+  });
+
+  it('should block collaboration start from non-member websocket client', async () => {
+    const agents = await prisma.user.findMany({ where: { type: 'AGENT' }, orderBy: { createdAt: 'asc' } });
+    const target = agents[0];
+    agentRegistry.register(target.id, new ControlledAgentService({ text: 'ok' }));
+    const threadId = await createThreadWithMembers([target.id]);
+    const outsiderSocket = await createSocket(await registerAndLogin(`outsider_ws_${Date.now()}`));
+    const errorPromise = outsiderSocket.onceServerEvent<{ code: string }>('error');
+
+    await outsiderSocket.emitClientEvent('collaboration:start', {
+      threadId,
+      targets: [target.id],
+      question: 'ws blocked',
+      callbackTo: aliceId,
+      triggerType: 'manual',
+    });
+
+    const error = await errorPromise;
+    expect(error.code).toBe('FORBIDDEN');
+  });
+});
