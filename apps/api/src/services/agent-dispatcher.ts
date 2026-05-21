@@ -132,12 +132,26 @@ async function runAgentInvocation(
       createdAt: m.createdAt.toISOString(),
     }));
 
+    // Load agent skills for context enrichment
+    const agentSkills = await prisma.agentSkill.findMany({
+      where: { agentId: agentUserId },
+      include: { skill: true },
+    });
+    const skillDtos = agentSkills.map((as) => ({
+      id: as.skill.id,
+      name: as.skill.name,
+      description: as.skill.description,
+      handler: as.skill.handler,
+      createdAt: as.skill.createdAt.toISOString(),
+    }));
+
     const chatContext = {
       threadId,
       messages: messageDtos,
       mentionedBy,
       availableAgents,
       depth,
+      skills: skillDtos,
     };
 
     // Create placeholder message

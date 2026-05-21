@@ -1,4 +1,5 @@
-import { AgentService, ChatContext, AgentMessage, AgentStatus } from '@agent-im/shared';
+import { AgentService, ChatContext, AgentMessage, AgentStatus, SkillDTO } from '@agent-im/shared';
+import { skillRegistry } from './skill-registry';
 
 export interface MockAgentOptions {
   agentId: string;
@@ -8,6 +9,7 @@ export interface MockAgentOptions {
   streamChunks?: boolean;
   chunkDelayMs?: number;
   a2aStrategy?: 'serial' | 'parallel' | 'none';
+  skills?: SkillDTO[];
 }
 
 export class MockAgentService implements AgentService {
@@ -24,6 +26,7 @@ export class MockAgentService implements AgentService {
         `Understood. Let me analyze that for you.`,
         `Here is my response based on the context provided.`,
       ],
+      skills: [],
       ...options,
     };
   }
@@ -32,6 +35,22 @@ export class MockAgentService implements AgentService {
     this.status = { state: 'busy' };
 
     try {
+      // If the agent has skills and the message asks for a specific skill, yield tool_use
+      const toolUse = this.detectToolUse(context);
+      if (toolUse && toolUse.type === 'tool_use') {
+        yield toolUse;
+        // Execute the skill and yield result as text
+        const result = await skillRegistry.execute(toolUse.toolName, {
+          agentId: this.options.agentId,
+          agentName: this.options.agentName,
+          role: this.options.role,
+          threadId: context.threadId,
+          input: this.getLastMessageContent(context),
+          parameters: toolUse.parameters,
+        });
+        yield { type: 'text', content: `[Skill Result] ${result.output || result.error || 'No output'}` };
+      }
+
       const response = this.pickResponse(context);
 
       if (this.options.streamChunks) {
@@ -61,10 +80,35 @@ export class MockAgentService implements AgentService {
     return this.status;
   }
 
+  private detectToolUse(context: ChatContext): Extract<AgentMessage, { type: 'tool_use' }> | null {
+    const skills = this.options.skills || context.skills || [];
+    if (skills.length === 0) return null;
+
+    const content = this.getLastMessageContent(context).toLowerCase();
+
+    // Simple keyword-based skill detection
+    for (const skill of skills) {
+      const skillName = skill.name.toLowerCase();
+      if (content.includes(skillName.replace(/_/g, ' ')) || content.includes(skillName)) {
+        return {
+          type: 'tool_use',
+          toolName: skill.name,
+          parameters: { detectedFrom: content },
+        };
+      }
+    }
+
+    return null;
+  }
+
+  private getLastMessageContent(context: ChatContext): string {
+    const lastMessage = context.messages[context.messages.length - 1];
+    return lastMessage?.content || '';
+  }
+
   private pickResponse(context: ChatContext): string {
     const presets = this.options.presetResponses || [];
-    const lastMessage = context.messages[context.messages.length - 1];
-    const content = lastMessage?.content || '';
+    const content = this.getLastMessageContent(context);
 
     // Simple keyword-based response selection
     if (content.toLowerCase().includes('hello') || content.toLowerCase().includes('hi')) {

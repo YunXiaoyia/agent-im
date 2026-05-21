@@ -98,6 +98,7 @@ export interface ChatContext {
   mentionedBy: string;
   availableAgents: string[];
   depth: number;
+  skills?: SkillDTO[];
 }
 
 export type AgentMessage =

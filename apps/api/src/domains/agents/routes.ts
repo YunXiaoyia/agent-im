@@ -2,13 +2,20 @@ import { FastifyInstance } from 'fastify';
 import { prisma } from '../../prisma';
 import { agentRegistry } from '../../services/agent-registry';
 import { MockAgentService } from '../../services/mock-agent';
+import { registerDefaultMockSkills, skillRegistry } from '../../services/skill-registry';
 
 export async function agentRoutes(app: FastifyInstance) {
-  // List agents with their configs
+  // Ensure mock skills are registered
+  registerDefaultMockSkills();
+
+  // List agents with their configs and skills
   app.get('/', async (request, reply) => {
     const agents = await prisma.user.findMany({
       where: { type: 'AGENT' },
-      include: { agentConfig: true },
+      include: {
+        agentConfig: true,
+        agentSkills: { include: { skill: true } },
+      },
       orderBy: { createdAt: 'asc' },
     });
 
@@ -33,6 +40,13 @@ export async function agentRoutes(app: FastifyInstance) {
               updatedAt: a.agentConfig.updatedAt.toISOString(),
             }
           : null,
+        skills: a.agentSkills.map((as) => ({
+          id: as.skill.id,
+          name: as.skill.name,
+          description: as.skill.description,
+          handler: as.skill.handler,
+          createdAt: as.skill.createdAt.toISOString(),
+        })),
       })),
     });
   });
@@ -71,14 +85,8 @@ export async function agentRoutes(app: FastifyInstance) {
       },
     });
 
-    // Register mock agent service
-    agentRegistry.register(user.id, new MockAgentService({
-      agentId: user.id,
-      agentName: user.nickname || user.username,
-      role,
-    }));
-
     // Bind skills if provided
+    const boundSkills: { id: string; name: string; description: string | null; handler: string; createdAt: string }[] = [];
     if (skills && Array.isArray(skills)) {
       for (const skillName of skills) {
         const skill = await prisma.skill.findUnique({ where: { name: skillName } });
@@ -86,9 +94,24 @@ export async function agentRoutes(app: FastifyInstance) {
           await prisma.agentSkill.create({
             data: { agentId: user.id, skillId: skill.id },
           });
+          boundSkills.push({
+            id: skill.id,
+            name: skill.name,
+            description: skill.description,
+            handler: skill.handler,
+            createdAt: skill.createdAt.toISOString(),
+          });
         }
       }
     }
+
+    // Register mock agent service with skills
+    agentRegistry.register(user.id, new MockAgentService({
+      agentId: user.id,
+      agentName: user.nickname || user.username,
+      role,
+      skills: boundSkills,
+    }));
 
     return reply.status(201).send({
       agent: {
@@ -109,6 +132,7 @@ export async function agentRoutes(app: FastifyInstance) {
           createdAt: config.createdAt.toISOString(),
           updatedAt: config.updatedAt.toISOString(),
         },
+        skills: boundSkills,
       },
     });
   });
@@ -116,11 +140,14 @@ export async function agentRoutes(app: FastifyInstance) {
   // Update agent
   app.put('/:id', { preHandler: [(app as any).authenticate] }, async (request, reply) => {
     const { id } = request.params as any;
-    const { nickname, role, provider, model, systemPrompt, parameters } = request.body as any;
+    const { nickname, role, provider, model, systemPrompt, parameters, skills } = request.body as any;
 
     const user = await prisma.user.findUnique({
       where: { id },
-      include: { agentConfig: true },
+      include: {
+        agentConfig: true,
+        agentSkills: { include: { skill: true } },
+      },
     });
 
     if (!user || user.type !== 'AGENT') {
@@ -145,19 +172,53 @@ export async function agentRoutes(app: FastifyInstance) {
       });
     }
 
-    // Re-register mock agent if role changed
-    if (role || nickname) {
+    // Update skill bindings if provided
+    let updatedSkills = user.agentSkills.map((as) => ({
+      id: as.skill.id,
+      name: as.skill.name,
+      description: as.skill.description,
+      handler: as.skill.handler,
+      createdAt: as.skill.createdAt.toISOString(),
+    }));
+
+    if (skills !== undefined && Array.isArray(skills)) {
+      await prisma.agentSkill.deleteMany({ where: { agentId: id } });
+      const newSkills: typeof updatedSkills = [];
+      for (const skillName of skills) {
+        const skill = await prisma.skill.findUnique({ where: { name: skillName } });
+        if (skill) {
+          await prisma.agentSkill.create({
+            data: { agentId: id, skillId: skill.id },
+          });
+          newSkills.push({
+            id: skill.id,
+            name: skill.name,
+            description: skill.description,
+            handler: skill.handler,
+            createdAt: skill.createdAt.toISOString(),
+          });
+        }
+      }
+      updatedSkills = newSkills;
+    }
+
+    // Re-register mock agent if role or skills changed
+    if (role || nickname || skills !== undefined) {
       agentRegistry.unregister(id);
       agentRegistry.register(id, new MockAgentService({
         agentId: id,
         agentName: nickname || user.nickname || user.username,
         role: role || user.agentConfig?.role || 'DEV',
+        skills: updatedSkills,
       }));
     }
 
     const updated = await prisma.user.findUnique({
       where: { id },
-      include: { agentConfig: true },
+      include: {
+        agentConfig: true,
+        agentSkills: { include: { skill: true } },
+      },
     });
 
     return reply.send({
@@ -181,6 +242,13 @@ export async function agentRoutes(app: FastifyInstance) {
               updatedAt: updated!.agentConfig.updatedAt.toISOString(),
             }
           : null,
+        skills: updated!.agentSkills.map((as) => ({
+          id: as.skill.id,
+          name: as.skill.name,
+          description: as.skill.description,
+          handler: as.skill.handler,
+          createdAt: as.skill.createdAt.toISOString(),
+        })),
       },
     });
   });

@@ -20,6 +20,7 @@ model User {
   agentConfig   AgentConfig?
   memberships   ThreadMember[]
   sentMessages  Message[]
+  agentSkills   AgentSkill[]
 
   @@map("users")
 }
@@ -88,6 +89,8 @@ model Skill {
   handler     String
   createdAt   DateTime @default(now())
 
+  agentSkills AgentSkill[]
+
   @@map("skills")
 }
 
@@ -95,6 +98,9 @@ model AgentSkill {
   id       String @id @default(uuid())
   agentId  String
   skillId  String
+
+  user  User  @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  skill Skill @relation(fields: [skillId], references: [id], onDelete: Cascade)
 
   @@unique([agentId, skillId])
   @@map("agent_skills")

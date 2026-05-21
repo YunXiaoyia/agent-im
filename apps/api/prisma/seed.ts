@@ -88,8 +88,30 @@ async function main() {
     { name: 'design_system', description: 'Maintain design system', handler: 'mock' },
   ];
 
+  const createdSkills: Record<string, string> = {};
   for (const s of skills) {
-    await prisma.skill.create({ data: s });
+    const created = await prisma.skill.create({ data: s });
+    createdSkills[s.name] = created.id;
+  }
+
+  // Bind default skills to agents
+  const agentSkillBindings: Record<string, string[]> = {
+    [pm.id]: ['task_assign', 'progress_track', 'coordination'],
+    [architect.id]: ['design_review', 'tech_decision', 'api_design', 'db_schema_design'],
+    [dev.id]: ['code_gen', 'code_review', 'debug', 'refactor'],
+    [qa.id]: ['test_case_gen', 'bug_report', 'coverage_check', 'automation_test'],
+    [designer.id]: ['ui_design', 'prototype_gen', 'visual_review', 'design_system'],
+  };
+
+  for (const [agentId, skillNames] of Object.entries(agentSkillBindings)) {
+    for (const skillName of skillNames) {
+      const skillId = createdSkills[skillName];
+      if (skillId) {
+        await prisma.agentSkill.create({
+          data: { agentId, skillId },
+        });
+      }
+    }
   }
 
   // Seed a direct thread between alice and bob
