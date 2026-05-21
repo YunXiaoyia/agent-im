@@ -15,6 +15,11 @@ async function main() {
 
   const passwordHash = await bcrypt.hash('password', 10);
 
+  // System user for system messages
+  const systemUser = await prisma.user.create({
+    data: { username: 'system', password: null, nickname: 'System', type: 'SYSTEM', status: 'OFFLINE' },
+  });
+
   // Human users
   const alice = await prisma.user.create({
     data: { username: 'alice', password: passwordHash, nickname: 'Alice', type: 'HUMAN', status: 'OFFLINE' },

@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import { prisma } from '../prisma';
 import { ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData } from '@agent-im/shared';
 import type { MessageDTO } from '@agent-im/shared';
+import { parseMentions, dispatchAgents } from '../services/agent-dispatcher';
 
 type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>;
 
@@ -55,24 +56,20 @@ export function createSocketServer(httpServer: HttpServer): SocketIOServer<Clien
 
     socket.on('thread:join', async ({ threadId }) => {
       try {
-        console.log('[WS] thread:join', threadId, 'user', userId);
         const thread = await prisma.thread.findUnique({
           where: { id: threadId },
           include: { members: true },
         });
-        console.log('[WS] thread found', thread ? thread.id : null, 'members', thread?.members.map(m => m.userId));
         if (!thread) {
           socket.emit('error', { code: 'THREAD_NOT_FOUND', message: 'Thread not found' });
           return;
         }
         const isMember = thread.members.some((m) => m.userId === userId);
-        console.log('[WS] isMember', isMember, 'userId', userId);
         if (!isMember) {
           socket.emit('error', { code: 'FORBIDDEN', message: 'Not a member of this thread' });
           return;
         }
         socket.join(`thread:${threadId}`);
-        console.log('[WS] joined thread', threadId);
       } catch (err: any) {
         console.error('[WS] thread:join error', err);
         socket.emit('error', { code: 'INTERNAL_ERROR', message: err.message || 'Internal error' });
@@ -85,18 +82,15 @@ export function createSocketServer(httpServer: HttpServer): SocketIOServer<Clien
 
     socket.on('message:send', async ({ threadId, content, mentions }) => {
       try {
-        console.log('[WS] message:send', threadId, 'user', userId);
         const thread = await prisma.thread.findUnique({
           where: { id: threadId },
           include: { members: true },
         });
-        console.log('[WS] message thread found', thread ? thread.id : null);
         if (!thread) {
           socket.emit('error', { code: 'THREAD_NOT_FOUND', message: 'Thread not found' });
           return;
         }
         const isMember = thread.members.some((m) => m.userId === userId);
-        console.log('[WS] message isMember', isMember);
         if (!isMember) {
           socket.emit('error', { code: 'FORBIDDEN', message: 'Not a member of this thread' });
           return;
@@ -135,8 +129,20 @@ export function createSocketServer(httpServer: HttpServer): SocketIOServer<Clien
           createdAt: message.createdAt.toISOString(),
         };
 
-        console.log('[WS] broadcasting message:new to thread', threadId);
         io.to(`thread:${threadId}`).emit('message:new', messageDto);
+
+        // Parse mentions and dispatch agents (fire-and-forget to not block WS response)
+        const allMentions = await parseMentions(content, mentions || []);
+        if (allMentions.length > 0) {
+          dispatchAgents({
+            threadId,
+            senderId: userId,
+            content,
+            mentions: allMentions,
+          }).catch((err: any) => {
+            console.error('[WS] dispatchAgents error', err);
+          });
+        }
       } catch (err: any) {
         console.error('[WS] message:send error', err);
         socket.emit('error', { code: 'INTERNAL_ERROR', message: err.message || 'Internal error' });

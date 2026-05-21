@@ -1,5 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import { prisma } from '../../prisma';
+import { parseMentions, dispatchAgents } from '../../services/agent-dispatcher';
 
 export async function messageRoutes(app: FastifyInstance) {
   // Send message
@@ -43,6 +44,19 @@ export async function messageRoutes(app: FastifyInstance) {
       where: { id: threadId },
       data: { updatedAt: new Date() },
     });
+
+    // Parse mentions and dispatch agents asynchronously (do not block response)
+    const allMentions = await parseMentions(content, mentions || []);
+    if (allMentions.length > 0) {
+      dispatchAgents({
+        threadId,
+        senderId: userId,
+        content,
+        mentions: allMentions,
+      }).catch((err) => {
+        console.error('[REST] Agent dispatch error', err);
+      });
+    }
 
     return reply.status(201).send({
       message: {
