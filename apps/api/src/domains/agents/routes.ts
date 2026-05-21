@@ -1,9 +1,14 @@
 import { FastifyInstance } from 'fastify';
 import { prisma } from '../../prisma';
 import { agentRegistry } from '../../services/agent-registry';
-import { MockAgentService } from '../../services/mock-agent';
-import { registerDefaultMockSkills, skillRegistry } from '../../services/skill-registry';
+import { agentRuntimeRegistry, createAgentRuntime } from '../../services/agent-runtime';
+import { registerDefaultMockSkills } from '../../services/skill-registry';
 import { createAuditLog } from '../../services/audit-log';
+
+function parseParameters(value: string | null | undefined): Record<string, unknown> | null {
+  if (!value) return null;
+  return JSON.parse(value);
+}
 
 export async function agentRoutes(app: FastifyInstance) {
   // Ensure mock skills are registered
@@ -52,10 +57,44 @@ export async function agentRoutes(app: FastifyInstance) {
     });
   });
 
+  app.get('/runtime/contract', { preHandler: [(app as any).authenticate, (app as any).requireAdmin] }, async () => {
+    return {
+      adapters: agentRuntimeRegistry.listAdapters(),
+      contract: agentRuntimeRegistry.getExternalProviderContract(),
+      metrics: agentRuntimeRegistry.getMetrics(),
+      fallbackEvents: agentRuntimeRegistry.getFallbackEvents(),
+    };
+  });
+
+  app.get('/runtime/health', { preHandler: [(app as any).authenticate, (app as any).requireAdmin] }, async (request) => {
+    const { provider = 'mock', model = 'mock' } = request.query as any;
+    return { health: agentRuntimeRegistry.health(provider, model) };
+  });
+
+  app.get('/:id/status', { preHandler: [(app as any).authenticate, (app as any).requireAdmin] }, async (request, reply) => {
+    const { id } = request.params as any;
+    const user = await prisma.user.findUnique({ where: { id }, include: { agentConfig: true } });
+    if (!user || user.type !== 'AGENT') {
+      return reply.status(404).send({ error: 'Agent not found' });
+    }
+
+    return {
+      agentId: id,
+      config: user.agentConfig
+        ? {
+            provider: user.agentConfig.provider,
+            model: user.agentConfig.model,
+            role: user.agentConfig.role,
+          }
+        : null,
+      runtime: agentRegistry.getHealth(id),
+    };
+  });
+
   // Create agent
   app.post('/', { preHandler: [(app as any).authenticate, (app as any).requireAdmin] }, async (request, reply) => {
     const actorId = (request as any).user.userId;
-    const { username, nickname, role, provider, model, skills, systemPrompt } = request.body as any;
+    const { username, nickname, role, provider, model, skills, systemPrompt, parameters } = request.body as any;
 
     if (!username || !role) {
       return reply.status(400).send({ error: 'Username and role are required' });
@@ -91,7 +130,7 @@ export async function agentRoutes(app: FastifyInstance) {
         provider: provider || 'mock',
         model: model || 'mock',
         systemPrompt: systemPrompt || null,
-        parameters: null,
+        parameters: parameters !== undefined ? JSON.stringify(parameters) : null,
       },
     });
 
@@ -115,20 +154,46 @@ export async function agentRoutes(app: FastifyInstance) {
       }
     }
 
-    // Register mock agent service with skills
-    agentRegistry.register(user.id, new MockAgentService({
-      agentId: user.id,
-      agentName: user.nickname || user.username,
-      role,
-      skills: boundSkills,
-    }));
+    let runtime;
+    try {
+      runtime = createAgentRuntime({
+        agentId: user.id,
+        agentName: user.nickname || user.username,
+        role,
+        provider: provider || 'mock',
+        model: model || 'mock',
+        systemPrompt: systemPrompt || null,
+        parameters: parameters || null,
+        skills: boundSkills,
+      });
+    } catch (error: any) {
+      await prisma.user.delete({ where: { id: user.id } });
+      await createAuditLog({
+        actorId,
+        action: 'agent.create',
+        targetType: 'AGENT',
+        targetId: user.id,
+        success: false,
+        metadata: {
+          reason: 'runtime-unavailable',
+          provider: provider || 'mock',
+          model: model || 'mock',
+          message: error?.message || 'Unknown runtime error',
+        },
+      });
+      return reply.status(400).send({
+        error: 'Agent runtime unavailable',
+        reason: error?.message || 'Unknown runtime error',
+      });
+    }
+    agentRegistry.register(user.id, runtime.service, runtime.metadata);
 
     await createAuditLog({
       actorId,
       action: 'agent.create',
       targetType: 'AGENT',
       targetId: user.id,
-      metadata: { username, role, provider: provider || 'mock', model: model || 'mock' },
+      metadata: { username, role, provider: provider || 'mock', model: model || 'mock', runtime: runtime.metadata },
     });
 
     return reply.status(201).send({
@@ -146,7 +211,7 @@ export async function agentRoutes(app: FastifyInstance) {
           provider: config.provider,
           model: config.model,
           systemPrompt: config.systemPrompt,
-          parameters: null,
+          parameters: parameters || null,
           createdAt: config.createdAt.toISOString(),
           updatedAt: config.updatedAt.toISOString(),
         },
@@ -229,15 +294,52 @@ export async function agentRoutes(app: FastifyInstance) {
       updatedSkills = newSkills;
     }
 
-    // Re-register mock agent if role or skills changed
-    if (role || nickname || skills !== undefined) {
+    if (
+      role !== undefined ||
+      nickname !== undefined ||
+      provider !== undefined ||
+      model !== undefined ||
+      systemPrompt !== undefined ||
+      parameters !== undefined ||
+      skills !== undefined
+    ) {
+      const nextConfig = await prisma.agentConfig.findUnique({ where: { userId: id } });
+      if (!nextConfig) {
+        return reply.status(400).send({ error: 'Agent config missing' });
+      }
+      let runtime;
+      try {
+        runtime = createAgentRuntime({
+          agentId: id,
+          agentName: nickname || user.nickname || user.username,
+          role: nextConfig.role,
+          provider: nextConfig.provider,
+          model: nextConfig.model,
+          systemPrompt: nextConfig.systemPrompt,
+          parameters: parseParameters(nextConfig.parameters),
+          skills: updatedSkills,
+        });
+      } catch (error: any) {
+        await createAuditLog({
+          actorId,
+          action: 'agent.update',
+          targetType: 'AGENT',
+          targetId: id,
+          success: false,
+          metadata: {
+            reason: 'runtime-unavailable',
+            provider: nextConfig.provider,
+            model: nextConfig.model,
+            message: error?.message || 'Unknown runtime error',
+          },
+        });
+        return reply.status(400).send({
+          error: 'Agent runtime unavailable',
+          reason: error?.message || 'Unknown runtime error',
+        });
+      }
       agentRegistry.unregister(id);
-      agentRegistry.register(id, new MockAgentService({
-        agentId: id,
-        agentName: nickname || user.nickname || user.username,
-        role: role || user.agentConfig?.role || 'DEV',
-        skills: updatedSkills,
-      }));
+      agentRegistry.register(id, runtime.service, runtime.metadata);
     }
 
     await createAuditLog({
@@ -248,6 +350,8 @@ export async function agentRoutes(app: FastifyInstance) {
       metadata: {
         nickname: nickname !== undefined ? nickname : user.nickname,
         role: role !== undefined ? role : user.agentConfig?.role,
+        provider: provider !== undefined ? provider : user.agentConfig?.provider,
+        model: model !== undefined ? model : user.agentConfig?.model,
       },
     });
 
@@ -329,7 +433,7 @@ export async function agentRoutes(app: FastifyInstance) {
   app.post('/:id/invoke', { preHandler: [(app as any).authenticate, (app as any).requireAdmin] }, async (request, reply) => {
     const actorId = (request as any).user.userId;
     const { id } = request.params as any;
-    const { threadId, messages, mentionedBy, availableAgents, depth } = request.body as any;
+    const { threadId, messages, mentionedBy, availableAgents, depth, cancelInvocationId } = request.body as any;
 
     const user = await prisma.user.findUnique({ where: { id } });
     if (!user || user.type !== 'AGENT') {
@@ -357,6 +461,26 @@ export async function agentRoutes(app: FastifyInstance) {
       return reply.status(400).send({ error: 'Agent service not registered' });
     }
 
+    if (cancelInvocationId) {
+      return reply.status(400).send({ error: 'Manual cancel is not supported through agent invoke' });
+    }
+
+    const runtime = agentRegistry.getRuntime(id);
+    if (runtime && runtime.runtime !== 'mock') {
+      await createAuditLog({
+        actorId,
+        action: 'agent.invoke',
+        targetType: 'AGENT',
+        targetId: id,
+        threadId: threadId || null,
+        success: false,
+        metadata: { reason: 'manual-invoke-forbidden-for-external-runtime', runtime },
+      });
+      return reply.status(400).send({
+        error: 'Manual invoke is only available for mock runtime. Use thread message dispatch for external providers.',
+      });
+    }
+
     const context = {
       threadId: threadId || 'test-thread',
       messages: messages || [],
@@ -366,9 +490,12 @@ export async function agentRoutes(app: FastifyInstance) {
     };
 
     const chunks: string[] = [];
+    let a2aCount = 0;
     for await (const msg of agent.invoke(context)) {
       if (msg.type === 'text') {
         chunks.push(msg.content);
+      } else if (msg.type === 'a2a_handoff') {
+        a2aCount += 1;
       }
     }
 
@@ -378,7 +505,7 @@ export async function agentRoutes(app: FastifyInstance) {
       targetType: 'AGENT',
       targetId: id,
       threadId: threadId || null,
-      metadata: { depth: depth || 0, messageCount: Array.isArray(messages) ? messages.length : 0 },
+      metadata: { depth: depth || 0, messageCount: Array.isArray(messages) ? messages.length : 0, a2aCount },
     });
 
     return reply.send({

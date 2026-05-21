@@ -3,6 +3,7 @@ import { AgentInvocationOrigin, AgentInvocationState, type AgentInvocationDTO, t
 import { prisma } from '../prisma';
 import { agentRegistry } from './agent-registry';
 import { createAuditLog } from './audit-log';
+import { agentRuntimeRegistry } from './agent-runtime';
 import { buildInvocationDto, buildMessageDto, createSystemMessage } from './chat-messages';
 import {
   findInvocationById,
@@ -215,6 +216,7 @@ async function finalizeInvocation(
     emitSystemError?: boolean;
   }
 ) {
+  const finalizedAt = Date.now();
   const io = getSocketServer();
   const runtime = runtimeInvocations.get(invocationId);
   if (runtime?.finalized) {
@@ -274,6 +276,16 @@ async function finalizeInvocation(
   const updated = await findInvocationById(invocationId);
   if (!updated) {
     throw new Error(`Invocation ${invocationId} not found after finalize`);
+  }
+
+  const startedAt = updated.startedAt ?? updated.createdAt;
+  agentRuntimeRegistry.recordDispatchDuration(Math.max(0, finalizedAt - startedAt.getTime()));
+  if (state === AgentInvocationState.TIMED_OUT) {
+    agentRuntimeRegistry.recordTimeout();
+  } else if (state === AgentInvocationState.CANCELED) {
+    agentRuntimeRegistry.recordCancel();
+  } else if (state === AgentInvocationState.FAILED) {
+    agentRuntimeRegistry.recordFailure();
   }
 
   if (runtime && !runtime.endedTyping) {
@@ -450,6 +462,8 @@ async function dispatchSingleInvocation(invocationId: string) {
       messages: contextMessages,
       mentionedBy: invocation.triggerUserId || sourceMessage.senderId,
       availableAgents,
+      invocationId: invocation.id,
+      sourceMessageId: invocation.sourceMessageId,
       depth: invocation.depth,
       skills,
       abortSignal: controller.signal,
@@ -458,21 +472,28 @@ async function dispatchSingleInvocation(invocationId: string) {
         break;
       }
 
-      if (msg.type === 'text') {
-        chunks.push(msg.content);
-        await prisma.message.update({
-          where: { id: placeholder.id },
-          data: { content: chunks.join('') },
-        });
-        io?.to(`thread:${invocation.threadId}`).emit('message:stream', {
-          invocationId: invocation.id,
-          messageId: placeholder.id,
-          threadId: invocation.threadId,
-          agentId: invocation.agentUserId,
-          chunk: msg.content,
-        });
-      } else if (msg.type === 'a2a_handoff') {
-        a2aHandoffs.push({ targetAgentId: msg.targetAgentId, message: msg.message });
+      switch (msg.type) {
+        case 'text':
+          chunks.push(msg.content);
+          await prisma.message.update({
+            where: { id: placeholder.id },
+            data: { content: chunks.join('') },
+          });
+          io?.to(`thread:${invocation.threadId}`).emit('message:stream', {
+            invocationId: invocation.id,
+            messageId: placeholder.id,
+            threadId: invocation.threadId,
+            agentId: invocation.agentUserId,
+            chunk: msg.content,
+          });
+          break;
+        case 'a2a_handoff':
+          a2aHandoffs.push({ targetAgentId: msg.targetAgentId, message: msg.message });
+          break;
+        case 'error':
+          throw new Error(msg.message);
+        default:
+          break;
       }
     }
 

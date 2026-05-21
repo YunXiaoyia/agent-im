@@ -112,11 +112,79 @@ export interface AgentService {
   getStatus(): AgentStatus;
 }
 
+export interface AgentRuntimeMetadata {
+  provider: string;
+  model: string;
+  adapterId: string;
+  runtime: 'mock' | 'external' | 'cli' | 'remote';
+  fallbackUsed: boolean;
+  fallbackReason?: string;
+  unavailableReason?: string;
+  capabilities: AgentRuntimeCapabilities;
+}
+
+export interface AgentRuntimeCapabilities {
+  invocation: boolean;
+  stream: boolean;
+  session: boolean;
+  tools: boolean;
+  cancel: boolean;
+  fallback: boolean;
+  safety: boolean;
+  collaboration: boolean;
+  models: string[];
+}
+
+export interface AgentRuntimeHealth {
+  provider: string;
+  model: string;
+  adapterId: string;
+  available: boolean;
+  status: AgentStatus;
+  fallbackUsed: boolean;
+  fallbackReason?: string;
+  unavailableReason?: string;
+  capabilities: AgentRuntimeCapabilities;
+}
+
+export interface ExternalAgentProviderContract {
+  invocation: {
+    entrypoint: 'AgentService.invoke';
+    requiresAgentInvocation: boolean;
+    cancellation: 'AbortSignal';
+  };
+  stream: {
+    events: Array<'text' | 'tool_use' | 'tool_result' | 'error' | 'done'>;
+    redactsSensitiveFields: boolean;
+  };
+  session: {
+    requiredTraceFields: Array<'threadId' | 'invocationId' | 'sourceMessageId' | 'providerSessionId'>;
+  };
+  capability: {
+    requiredFields: Array<'models' | 'tools' | 'stream' | 'cancel' | 'fallback' | 'safety' | 'collaboration'>;
+  };
+  safety: {
+    requiresAllowlist: boolean;
+    forbidsSecretLogging: boolean;
+  };
+  collaboration: {
+    orchestrationOwner: 'CollaborationRun';
+    forbidProviderFanout: boolean;
+  };
+  cliAndRemoteRegistration: {
+    registry: 'AgentRuntimeRegistry';
+    forbidDirectRouteCalls: boolean;
+  };
+}
+
 export interface ChatContext {
   threadId: string;
   messages: MessageDTO[];
   mentionedBy: string;
   availableAgents: string[];
+  invocationId?: string;
+  sourceMessageId?: string;
+  providerSessionId?: string;
   depth: number;
   skills?: SkillDTO[];
   abortSignal?: InvocationSignalLike;
@@ -125,6 +193,8 @@ export interface ChatContext {
 export type AgentMessage =
   | { type: 'text'; content: string }
   | { type: 'tool_use'; toolName: string; parameters: Record<string, unknown> }
+  | { type: 'tool_result'; toolName: string; result: Record<string, unknown> | string }
+  | { type: 'error'; message: string; retryable?: boolean }
   | { type: 'a2a_handoff'; targetAgentId: string; message: string }
   | { type: 'done' };
 

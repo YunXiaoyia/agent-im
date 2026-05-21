@@ -1,7 +1,7 @@
 import { prisma } from '../prisma';
 import { agentRegistry } from './agent-registry';
-import { MockAgentService } from './mock-agent';
-import { registerDefaultMockSkills, skillRegistry } from './skill-registry';
+import { createAgentRuntime, createUnavailableAgentRuntime } from './agent-runtime';
+import { registerDefaultMockSkills } from './skill-registry';
 
 export async function registerDefaultAgents(): Promise<void> {
   await prisma.$executeRaw`UPDATE users SET isAdmin = ${true} WHERE username = ${'alice'}`;
@@ -36,16 +36,32 @@ export async function registerDefaultAgents(): Promise<void> {
 
     const parameters = agent.agentConfig.parameters ? JSON.parse(agent.agentConfig.parameters) : null;
 
-    agentRegistry.register(
-      agent.id,
-      new MockAgentService({
-        agentId: agent.id,
-        agentName: agent.nickname || agent.username,
-        role: agent.agentConfig.role,
-        a2aStrategy: parameters?.a2aStrategy || 'serial',
-        skills,
-      })
-    );
+    const runtimeConfig = {
+      agentId: agent.id,
+      agentName: agent.nickname || agent.username,
+      role: agent.agentConfig.role,
+      provider: agent.agentConfig.provider,
+      model: agent.agentConfig.model,
+      systemPrompt: agent.agentConfig.systemPrompt,
+      parameters,
+      skills,
+    };
+    let runtime;
+    try {
+      runtime = createAgentRuntime(runtimeConfig);
+    } catch (error: any) {
+      runtime = createUnavailableAgentRuntime(runtimeConfig, error?.message || 'Agent runtime unavailable');
+      console.warn(
+        JSON.stringify({
+          event: 'agent.runtime.unavailable',
+          agentId: agent.id,
+          provider: agent.agentConfig.provider,
+          model: agent.agentConfig.model,
+          reason: error?.message || 'Agent runtime unavailable',
+        })
+      );
+    }
+    agentRegistry.register(agent.id, runtime.service, runtime.metadata);
   }
 
   console.log(`[AgentInit] Registered ${agents.length} default agents`);

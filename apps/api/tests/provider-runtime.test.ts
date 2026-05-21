@@ -1,0 +1,331 @@
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type {
+  AgentMessage,
+  AgentRuntimeCapabilities,
+  AgentRuntimeHealth,
+  AgentRuntimeMetadata,
+  AgentService,
+  AgentStatus,
+  ChatContext,
+} from '@agent-im/shared';
+import { app } from '../src/index';
+import { prisma } from '../src/prisma';
+import { agentRegistry } from '../src/services/agent-registry';
+import { agentRuntimeRegistry, type AgentProviderAdapter, type AgentRuntimeAdapterConfig } from '../src/services/agent-runtime';
+
+const server = app;
+
+async function loginAdmin() {
+  const res = await server.inject({
+    method: 'POST',
+    url: '/api/auth/login',
+    payload: { username: 'alice', password: 'password' },
+  });
+  return JSON.parse(res.payload).token as string;
+}
+
+function waitForMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitForCondition(predicate: () => Promise<boolean> | boolean, timeoutMs = 5000, intervalMs = 50) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    if (await predicate()) {
+      return;
+    }
+    await waitForMs(intervalMs);
+  }
+  throw new Error(`Condition not met within ${timeoutMs}ms`);
+}
+
+class ProbeAgentService implements AgentService {
+  private status: AgentStatus = { state: 'idle' };
+
+  constructor(private readonly output: string) {}
+
+  async *invoke(context: ChatContext): AsyncIterable<AgentMessage> {
+    this.status = { state: 'busy' };
+    try {
+      expect(context.invocationId).toBeDefined();
+      expect(context.sourceMessageId).toBeDefined();
+      if (context.abortSignal?.aborted) {
+        return;
+      }
+      yield { type: 'text', content: this.output };
+      yield { type: 'done' };
+    } finally {
+      this.status = { state: 'idle' };
+    }
+  }
+
+  getStatus(): AgentStatus {
+    return this.status;
+  }
+}
+
+class ProbeProviderAdapter implements AgentProviderAdapter {
+  id = 'probe-remote';
+  provider = 'probe';
+  runtime: AgentRuntimeMetadata['runtime'] = 'remote';
+  capabilities: AgentRuntimeCapabilities = {
+    invocation: true,
+    stream: true,
+    session: true,
+    tools: false,
+    cancel: true,
+    fallback: false,
+    safety: true,
+    collaboration: true,
+    models: ['probe-model'],
+  };
+
+  create(config: AgentRuntimeAdapterConfig) {
+    return {
+      service: new ProbeAgentService(`probe:${config.model}`),
+      metadata: {
+        provider: config.provider,
+        model: config.model,
+        adapterId: this.id,
+        runtime: this.runtime,
+        fallbackUsed: false,
+        capabilities: this.capabilities,
+      },
+    };
+  }
+
+  health(config: Pick<AgentRuntimeAdapterConfig, 'provider' | 'model'>): AgentRuntimeHealth {
+    return {
+      provider: config.provider,
+      model: config.model,
+      adapterId: this.id,
+      available: true,
+      status: { state: 'idle' },
+      fallbackUsed: false,
+      capabilities: this.capabilities,
+    };
+  }
+}
+
+describe('TT-12 Provider runtime selection, fallback, and health', () => {
+  let adminToken: string;
+
+  beforeAll(async () => {
+    adminToken = await loginAdmin();
+  });
+
+  afterEach(async () => {
+    agentRuntimeRegistry.unregisterAdapter('probe');
+    agentRuntimeRegistry.resetMetrics();
+    delete process.env.AGENT_PROVIDER_ALLOW_MOCK_FALLBACK;
+    const providerAgentIds = agentRegistry.list().filter((agentId) => {
+        const runtime = agentRegistry.getRuntime(agentId);
+        return runtime?.provider === 'probe' || runtime?.provider === 'unregistered-provider';
+    });
+    providerAgentIds.forEach((agentId) => agentRegistry.unregister(agentId));
+
+    const rows = await prisma.user.findMany({
+      where: {
+        type: 'AGENT',
+        agentConfig: {
+          provider: { in: ['probe', 'unregistered-provider'] },
+        },
+      },
+      select: { id: true },
+    });
+    const ids = rows.map((row) => row.id);
+    if (ids.length > 0) {
+      await prisma.agentSkill.deleteMany({ where: { agentId: { in: ids } } });
+      await prisma.agentConfig.deleteMany({ where: { userId: { in: ids } } });
+      await prisma.threadMember.deleteMany({ where: { userId: { in: ids } } });
+      await prisma.user.deleteMany({ where: { id: { in: ids } } });
+    }
+  });
+
+  it('TC-PROVIDER-01 selects mock runtime for AgentConfig.provider=mock', async () => {
+    const res = await server.inject({
+      method: 'POST',
+      url: '/api/agents',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        username: `provider_mock_${Date.now()}`,
+        role: 'DEV',
+        provider: 'mock',
+        model: 'mock',
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    const { agent } = JSON.parse(res.payload);
+
+    const runtime = agentRegistry.getRuntime(agent.id);
+    expect(runtime?.provider).toBe('mock');
+    expect(runtime?.runtime).toBe('mock');
+    expect(runtime?.fallbackUsed).toBe(false);
+  });
+
+  it('TC-PROVIDER-01 selects a registered non-mock adapter and invokes through AgentInvocation dispatch', async () => {
+    agentRuntimeRegistry.registerAdapter(new ProbeProviderAdapter());
+
+    const createRes = await server.inject({
+      method: 'POST',
+      url: '/api/agents',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        username: `provider_probe_${Date.now()}`,
+        role: 'DEV',
+        provider: 'probe',
+        model: 'probe-model',
+      },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const { agent } = JSON.parse(createRes.payload);
+
+    const statusRes = await server.inject({
+      method: 'GET',
+      url: `/api/agents/${agent.id}/status`,
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(statusRes.statusCode).toBe(200);
+    const statusBody = JSON.parse(statusRes.payload);
+    expect(statusBody.runtime.adapterId).toBe('probe-remote');
+    expect(statusBody.runtime.provider).toBe('probe');
+    expect(statusBody.runtime.available).toBe(true);
+
+    const manualInvokeRes = await server.inject({
+      method: 'POST',
+      url: `/api/agents/${agent.id}/invoke`,
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { threadId: 'manual-thread', messages: [], mentionedBy: 'alice', availableAgents: [], depth: 0 },
+    });
+    expect(manualInvokeRes.statusCode).toBe(400);
+
+    const threadRes = await server.inject({
+      method: 'POST',
+      url: '/api/threads',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { type: 'GROUP', name: `provider-runtime-${Date.now()}`, memberIds: [agent.id] },
+    });
+    expect(threadRes.statusCode).toBe(201);
+    const threadId = JSON.parse(threadRes.payload).thread.id as string;
+
+    const sendRes = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/messages`,
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        content: `hello @${agent.username}`,
+        mentions: [agent.id],
+        clientRequestId: `provider-${Date.now()}`,
+      },
+    });
+    expect(sendRes.statusCode).toBe(201);
+    const { invocationIds } = JSON.parse(sendRes.payload);
+    expect(invocationIds).toHaveLength(1);
+
+    await waitForCondition(async () => {
+      const rows = await prisma.$queryRaw<Array<{ state: string }>>`
+        SELECT state FROM agent_invocations WHERE id = ${invocationIds[0]}
+      `;
+      return rows[0]?.state === 'COMPLETED';
+    });
+
+    const agentMessage = await prisma.message.findFirst({
+      where: { threadId, senderId: agent.id, content: { contains: 'probe:probe-model' } },
+    });
+    expect(agentMessage).not.toBeNull();
+  });
+
+  it('TC-PROVIDER-02 falls back to mock only when explicitly allowed and exposes fallback telemetry', async () => {
+    const res = await server.inject({
+      method: 'POST',
+      url: '/api/agents',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        username: `provider_fallback_${Date.now()}`,
+        role: 'QA',
+        provider: 'unregistered-provider',
+        model: 'missing-model',
+        parameters: { allowMockFallback: true },
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    const { agent } = JSON.parse(res.payload);
+
+    const runtime = agentRegistry.getRuntime(agent.id);
+    expect(runtime?.provider).toBe('unregistered-provider');
+    expect(runtime?.model).toBe('missing-model');
+    expect(runtime?.runtime).toBe('mock');
+    expect(runtime?.fallbackUsed).toBe(true);
+    expect(runtime?.fallbackReason).toContain('not registered');
+
+    const contractRes = await server.inject({
+      method: 'GET',
+      url: '/api/agents/runtime/contract',
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(contractRes.statusCode).toBe(200);
+    const body = JSON.parse(contractRes.payload);
+    expect(body.metrics.providerFallbackCount).toBeGreaterThanOrEqual(1);
+    expect(body.fallbackEvents.some((event: any) => event.provider === 'unregistered-provider')).toBe(true);
+  });
+
+  it('TC-PROVIDER-02 returns a stable error when fallback is not allowed', async () => {
+    const res = await server.inject({
+      method: 'POST',
+      url: '/api/agents',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        username: `provider_no_fallback_${Date.now()}`,
+        role: 'QA',
+        provider: 'unregistered-provider',
+        model: 'missing-model',
+      },
+    });
+    expect(res.statusCode).toBe(400);
+    const body = JSON.parse(res.payload);
+    expect(body.error).toBe('Agent runtime unavailable');
+    expect(body.reason).toContain('not registered');
+  });
+
+  it('TC-PROVIDER-03 and TC-PROVIDER-06 expose health and structured external provider contract', async () => {
+    agentRuntimeRegistry.registerAdapter(new ProbeProviderAdapter());
+
+    const healthRes = await server.inject({
+      method: 'GET',
+      url: '/api/agents/runtime/health?provider=probe&model=probe-model',
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(healthRes.statusCode).toBe(200);
+    const healthBody = JSON.parse(healthRes.payload);
+    expect(healthBody.health.available).toBe(true);
+    expect(healthBody.health.capabilities.models).toContain('probe-model');
+
+    const missingHealthRes = await server.inject({
+      method: 'GET',
+      url: '/api/agents/runtime/health?provider=not-real&model=x',
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(missingHealthRes.statusCode).toBe(200);
+    const missingHealth = JSON.parse(missingHealthRes.payload).health;
+    expect(missingHealth.available).toBe(false);
+    expect(missingHealth.unavailableReason).toContain('not registered');
+
+    const contractRes = await server.inject({
+      method: 'GET',
+      url: '/api/agents/runtime/contract',
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(contractRes.statusCode).toBe(200);
+    const contract = JSON.parse(contractRes.payload).contract;
+    expect(contract.invocation.entrypoint).toBe('AgentService.invoke');
+    expect(contract.invocation.requiresAgentInvocation).toBe(true);
+    expect(contract.stream.events).toEqual(expect.arrayContaining(['text', 'tool_use', 'tool_result', 'error', 'done']));
+    expect(contract.session.requiredTraceFields).toEqual(
+      expect.arrayContaining(['threadId', 'invocationId', 'sourceMessageId', 'providerSessionId'])
+    );
+    expect(contract.safety.requiresAllowlist).toBe(true);
+    expect(contract.safety.forbidsSecretLogging).toBe(true);
+    expect(contract.collaboration.forbidProviderFanout).toBe(true);
+    expect(contract.cliAndRemoteRegistration.registry).toBe('AgentRuntimeRegistry');
+  });
+});
