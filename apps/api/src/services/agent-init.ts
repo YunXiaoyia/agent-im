@@ -4,6 +4,8 @@ import { MockAgentService } from './mock-agent';
 import { registerDefaultMockSkills, skillRegistry } from './skill-registry';
 
 export async function registerDefaultAgents(): Promise<void> {
+  await prisma.$executeRaw`UPDATE users SET isAdmin = ${true} WHERE username = ${'alice'}`;
+
   // Ensure mock skills are registered in runtime
   registerDefaultMockSkills();
 

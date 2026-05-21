@@ -2,12 +2,21 @@ import { prisma } from '../prisma';
 import { agentRegistry } from './agent-registry';
 import { getSocketServer } from '../websocket';
 import type { MessageDTO, AgentMessage } from '@agent-im/shared';
+import { createAuditLog } from './audit-log';
 
 export interface DispatchContext {
   threadId: string;
   senderId: string;
   content: string;
   mentions: string[];
+}
+
+export interface DispatchResult {
+  dispatchedAgentIds: string[];
+  skippedAgents: Array<{
+    agentUserId: string;
+    reason: 'not-agent' | 'not-thread-member' | 'service-not-registered';
+  }>;
 }
 
 /**
@@ -41,11 +50,15 @@ export async function parseMentions(content: string, explicitMentions: string[] 
 /**
  * Dispatch agent responses for mentioned agents in a thread.
  */
-export async function dispatchAgents(context: DispatchContext): Promise<void> {
+export async function dispatchAgents(context: DispatchContext): Promise<DispatchResult> {
   const { threadId, senderId, content, mentions } = context;
+  const result: DispatchResult = {
+    dispatchedAgentIds: [],
+    skippedAgents: [],
+  };
 
   if (!mentions || mentions.length === 0) {
-    return;
+    return result;
   }
 
   // Verify thread exists and get members
@@ -56,7 +69,7 @@ export async function dispatchAgents(context: DispatchContext): Promise<void> {
 
   if (!thread) {
     console.error('[AgentDispatcher] Thread not found:', threadId);
-    return;
+    return result;
   }
 
   const memberIds = new Set(thread.members.map((m) => m.userId));
@@ -68,20 +81,31 @@ export async function dispatchAgents(context: DispatchContext): Promise<void> {
     // Only dispatch to agents
     const agentUser = await prisma.user.findUnique({ where: { id: agentUserId } });
     if (!agentUser || agentUser.type !== 'AGENT') {
+      result.skippedAgents.push({ agentUserId, reason: 'not-agent' });
       continue;
     }
 
-    // Ensure agent is a thread member; auto-add if not
     if (!memberIds.has(agentUserId)) {
-      await prisma.threadMember.create({
-        data: { threadId, userId: agentUserId },
+      result.skippedAgents.push({ agentUserId, reason: 'not-thread-member' });
+      await emitSystemMessage(
+        threadId,
+        `Agent ${agentUser.nickname || agentUser.username} is not in this thread. Please invite the agent explicitly before using @mention.`
+      );
+      await createAuditLog({
+        actorId: senderId,
+        action: 'agent.dispatch.blocked',
+        targetType: 'AGENT',
+        targetId: agentUserId,
+        threadId,
+        success: false,
+        metadata: { reason: 'not-thread-member' },
       });
-      memberIds.add(agentUserId);
-      availableAgents.push(agentUserId);
+      continue;
     }
 
     const agentService = agentRegistry.get(agentUserId);
     if (!agentService) {
+      result.skippedAgents.push({ agentUserId, reason: 'service-not-registered' });
       console.error('[AgentDispatcher] Agent service not registered:', agentUserId);
       await emitSystemMessage(threadId, `Agent ${agentUser.nickname || agentUser.username} is not available.`);
       continue;
@@ -92,7 +116,10 @@ export async function dispatchAgents(context: DispatchContext): Promise<void> {
     runAgentInvocation(agentUserId, agentUser.nickname || agentUser.username, threadId, senderId, availableAgents).catch((err: any) => {
       console.error('[AgentDispatcher] Agent invocation error:', err);
     });
+    result.dispatchedAgentIds.push(agentUserId);
   }
+
+  return result;
 }
 
 async function runAgentInvocation(

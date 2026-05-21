@@ -24,6 +24,15 @@ async function registerAndLogin(username: string) {
   return JSON.parse(res.payload).token;
 }
 
+async function loginAdmin() {
+  const res = await server.inject({
+    method: 'POST',
+    url: '/api/auth/login',
+    payload: { username: 'alice', password: 'password' },
+  });
+  return JSON.parse(res.payload).token;
+}
+
 describe('SkillRegistry', () => {
   it('should register and execute a mock skill', async () => {
     const registry = new SkillRegistry();
@@ -257,13 +266,14 @@ describe('Agent API with Skills', () => {
   let token: string;
 
   beforeAll(async () => {
-    token = await registerAndLogin(`admin_skill_${Date.now()}`);
+    token = await loginAdmin();
   });
 
   it('GET /api/agents should include skills array', async () => {
     const res = await server.inject({
       method: 'GET',
       url: '/api/agents',
+      headers: { authorization: `Bearer ${token}` },
     });
     expect(res.statusCode).toBe(200);
     const body = JSON.parse(res.payload);

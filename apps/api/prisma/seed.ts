@@ -24,6 +24,7 @@ async function main() {
   const alice = await prisma.user.create({
     data: { username: 'alice', password: passwordHash, nickname: 'Alice', type: 'HUMAN', status: 'OFFLINE' },
   });
+  await prisma.$executeRaw`UPDATE users SET isAdmin = ${true} WHERE id = ${alice.id}`;
 
   const bob = await prisma.user.create({
     data: { username: 'bob', password: passwordHash, nickname: 'Bob', type: 'HUMAN', status: 'OFFLINE' },

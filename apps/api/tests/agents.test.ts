@@ -20,17 +20,27 @@ async function registerAndLogin(username: string) {
   return JSON.parse(res.payload).token;
 }
 
+async function loginAdmin() {
+  const res = await server.inject({
+    method: 'POST',
+    url: '/api/auth/login',
+    payload: { username: 'alice', password: 'password' },
+  });
+  return JSON.parse(res.payload).token;
+}
+
 describe('Agent API', () => {
-  let token: string;
+  let adminToken: string;
 
   beforeAll(async () => {
-    token = await registerAndLogin(`admin_agent_${Date.now()}`);
+    adminToken = await loginAdmin();
   });
 
   it('GET /api/agents - should list agents', async () => {
     const res = await server.inject({
       method: 'GET',
       url: '/api/agents',
+      headers: { authorization: `Bearer ${adminToken}` },
     });
     expect(res.statusCode).toBe(200);
     const body = JSON.parse(res.payload);
@@ -41,7 +51,7 @@ describe('Agent API', () => {
     const res = await server.inject({
       method: 'POST',
       url: '/api/agents',
-      headers: { authorization: `Bearer ${token}` },
+      headers: { authorization: `Bearer ${adminToken}` },
       payload: {
         username: `test_agent_${Date.now()}`,
         nickname: 'Test Agent',
@@ -61,14 +71,14 @@ describe('Agent API', () => {
     await server.inject({
       method: 'POST',
       url: '/api/agents',
-      headers: { authorization: `Bearer ${token}` },
+      headers: { authorization: `Bearer ${adminToken}` },
       payload: { username, nickname: 'First', role: 'DEV' },
     });
 
     const res = await server.inject({
       method: 'POST',
       url: '/api/agents',
-      headers: { authorization: `Bearer ${token}` },
+      headers: { authorization: `Bearer ${adminToken}` },
       payload: { username, nickname: 'Second', role: 'QA' },
     });
     expect(res.statusCode).toBe(409);
@@ -78,7 +88,7 @@ describe('Agent API', () => {
     const createRes = await server.inject({
       method: 'POST',
       url: '/api/agents',
-      headers: { authorization: `Bearer ${token}` },
+      headers: { authorization: `Bearer ${adminToken}` },
       payload: { username: `upd_agent_${Date.now()}`, nickname: 'Before', role: 'DEV' },
     });
     const { agent } = JSON.parse(createRes.payload);
@@ -86,7 +96,7 @@ describe('Agent API', () => {
     const res = await server.inject({
       method: 'PUT',
       url: `/api/agents/${agent.id}`,
-      headers: { authorization: `Bearer ${token}` },
+      headers: { authorization: `Bearer ${adminToken}` },
       payload: { nickname: 'After', role: 'QA' },
     });
     expect(res.statusCode).toBe(200);
@@ -99,7 +109,7 @@ describe('Agent API', () => {
     const createRes = await server.inject({
       method: 'POST',
       url: '/api/agents',
-      headers: { authorization: `Bearer ${token}` },
+      headers: { authorization: `Bearer ${adminToken}` },
       payload: { username: `del_agent_${Date.now()}`, role: 'DEV' },
     });
     const { agent } = JSON.parse(createRes.payload);
@@ -107,7 +117,7 @@ describe('Agent API', () => {
     const res = await server.inject({
       method: 'DELETE',
       url: `/api/agents/${agent.id}`,
-      headers: { authorization: `Bearer ${token}` },
+      headers: { authorization: `Bearer ${adminToken}` },
     });
     expect(res.statusCode).toBe(204);
   });
@@ -116,7 +126,7 @@ describe('Agent API', () => {
     const createRes = await server.inject({
       method: 'POST',
       url: '/api/agents',
-      headers: { authorization: `Bearer ${token}` },
+      headers: { authorization: `Bearer ${adminToken}` },
       payload: { username: `inv_agent_${Date.now()}`, role: 'PM' },
     });
     const { agent } = JSON.parse(createRes.payload);
@@ -124,7 +134,7 @@ describe('Agent API', () => {
     const res = await server.inject({
       method: 'POST',
       url: `/api/agents/${agent.id}/invoke`,
-      headers: { authorization: `Bearer ${token}` },
+      headers: { authorization: `Bearer ${adminToken}` },
       payload: {
         threadId: 'test-thread',
         messages: [{ id: '1', threadId: 'test-thread', senderId: 'user1', sender: { id: 'user1', username: 'user', nickname: null, type: 'HUMAN', status: 'ONLINE', createdAt: new Date().toISOString() }, type: 'TEXT', content: 'Hello', mentions: [], createdAt: new Date().toISOString() }],
@@ -236,6 +246,7 @@ describe('TC-AGENT-01: Agents appear as users', () => {
     const res = await server.inject({
       method: 'GET',
       url: '/api/agents',
+      headers: { authorization: `Bearer ${token}` },
     });
     expect(res.statusCode).toBe(200);
     const body = JSON.parse(res.payload);

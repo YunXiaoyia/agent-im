@@ -80,10 +80,28 @@ describe('Auth API', () => {
 });
 
 describe('Users API', () => {
+  let token: string;
+
+  beforeAll(async () => {
+    const username = `users_auth_${Date.now()}`;
+    await server.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      payload: { username, password: 'testpass', nickname: username },
+    });
+    const loginRes = await server.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { username, password: 'testpass' },
+    });
+    token = JSON.parse(loginRes.payload).token;
+  });
+
   it('GET /api/users - should return user list', async () => {
     const res = await server.inject({
       method: 'GET',
       url: '/api/users',
+      headers: { authorization: `Bearer ${token}` },
     });
     expect(res.statusCode).toBe(200);
     const body = JSON.parse(res.payload);
@@ -95,6 +113,7 @@ describe('Users API', () => {
     const res = await server.inject({
       method: 'GET',
       url: '/api/users?search=alice',
+      headers: { authorization: `Bearer ${token}` },
     });
     expect(res.statusCode).toBe(200);
     const body = JSON.parse(res.payload);
@@ -105,6 +124,7 @@ describe('Users API', () => {
     const res = await server.inject({
       method: 'GET',
       url: '/api/users/online',
+      headers: { authorization: `Bearer ${token}` },
     });
     expect(res.statusCode).toBe(200);
     const body = JSON.parse(res.payload);

@@ -3,13 +3,14 @@ import { prisma } from '../../prisma';
 import { agentRegistry } from '../../services/agent-registry';
 import { MockAgentService } from '../../services/mock-agent';
 import { registerDefaultMockSkills, skillRegistry } from '../../services/skill-registry';
+import { createAuditLog } from '../../services/audit-log';
 
 export async function agentRoutes(app: FastifyInstance) {
   // Ensure mock skills are registered
   registerDefaultMockSkills();
 
   // List agents with their configs and skills
-  app.get('/', async (request, reply) => {
+  app.get('/', { preHandler: [(app as any).authenticate] }, async (request, reply) => {
     const agents = await prisma.user.findMany({
       where: { type: 'AGENT' },
       include: {
@@ -52,7 +53,8 @@ export async function agentRoutes(app: FastifyInstance) {
   });
 
   // Create agent
-  app.post('/', { preHandler: [(app as any).authenticate] }, async (request, reply) => {
+  app.post('/', { preHandler: [(app as any).authenticate, (app as any).requireAdmin] }, async (request, reply) => {
+    const actorId = (request as any).user.userId;
     const { username, nickname, role, provider, model, skills, systemPrompt } = request.body as any;
 
     if (!username || !role) {
@@ -61,6 +63,14 @@ export async function agentRoutes(app: FastifyInstance) {
 
     const existing = await prisma.user.findUnique({ where: { username } });
     if (existing) {
+      await createAuditLog({
+        actorId,
+        action: 'agent.create',
+        targetType: 'AGENT',
+        targetId: existing.id,
+        success: false,
+        metadata: { reason: 'duplicate-username', username },
+      });
       return reply.status(409).send({ error: 'Username already exists' });
     }
 
@@ -113,6 +123,14 @@ export async function agentRoutes(app: FastifyInstance) {
       skills: boundSkills,
     }));
 
+    await createAuditLog({
+      actorId,
+      action: 'agent.create',
+      targetType: 'AGENT',
+      targetId: user.id,
+      metadata: { username, role, provider: provider || 'mock', model: model || 'mock' },
+    });
+
     return reply.status(201).send({
       agent: {
         id: user.id,
@@ -138,7 +156,8 @@ export async function agentRoutes(app: FastifyInstance) {
   });
 
   // Update agent
-  app.put('/:id', { preHandler: [(app as any).authenticate] }, async (request, reply) => {
+  app.put('/:id', { preHandler: [(app as any).authenticate, (app as any).requireAdmin] }, async (request, reply) => {
+    const actorId = (request as any).user.userId;
     const { id } = request.params as any;
     const { nickname, role, provider, model, systemPrompt, parameters, skills } = request.body as any;
 
@@ -151,6 +170,14 @@ export async function agentRoutes(app: FastifyInstance) {
     });
 
     if (!user || user.type !== 'AGENT') {
+      await createAuditLog({
+        actorId,
+        action: 'agent.update',
+        targetType: 'AGENT',
+        targetId: id,
+        success: false,
+        metadata: { reason: 'not-found' },
+      });
       return reply.status(404).send({ error: 'Agent not found' });
     }
 
@@ -213,6 +240,17 @@ export async function agentRoutes(app: FastifyInstance) {
       }));
     }
 
+    await createAuditLog({
+      actorId,
+      action: 'agent.update',
+      targetType: 'AGENT',
+      targetId: id,
+      metadata: {
+        nickname: nickname !== undefined ? nickname : user.nickname,
+        role: role !== undefined ? role : user.agentConfig?.role,
+      },
+    });
+
     const updated = await prisma.user.findUnique({
       where: { id },
       include: {
@@ -254,11 +292,20 @@ export async function agentRoutes(app: FastifyInstance) {
   });
 
   // Delete agent
-  app.delete('/:id', { preHandler: [(app as any).authenticate] }, async (request, reply) => {
+  app.delete('/:id', { preHandler: [(app as any).authenticate, (app as any).requireAdmin] }, async (request, reply) => {
+    const actorId = (request as any).user.userId;
     const { id } = request.params as any;
 
     const user = await prisma.user.findUnique({ where: { id } });
     if (!user || user.type !== 'AGENT') {
+      await createAuditLog({
+        actorId,
+        action: 'agent.delete',
+        targetType: 'AGENT',
+        targetId: id,
+        success: false,
+        metadata: { reason: 'not-found' },
+      });
       return reply.status(404).send({ error: 'Agent not found' });
     }
 
@@ -267,21 +314,46 @@ export async function agentRoutes(app: FastifyInstance) {
     await prisma.agentConfig.deleteMany({ where: { userId: id } });
     await prisma.user.delete({ where: { id } });
 
+    await createAuditLog({
+      actorId,
+      action: 'agent.delete',
+      targetType: 'AGENT',
+      targetId: id,
+      metadata: { username: user.username },
+    });
+
     return reply.status(204).send();
   });
 
   // Invoke agent manually (for testing)
-  app.post('/:id/invoke', { preHandler: [(app as any).authenticate] }, async (request, reply) => {
+  app.post('/:id/invoke', { preHandler: [(app as any).authenticate, (app as any).requireAdmin] }, async (request, reply) => {
+    const actorId = (request as any).user.userId;
     const { id } = request.params as any;
     const { threadId, messages, mentionedBy, availableAgents, depth } = request.body as any;
 
     const user = await prisma.user.findUnique({ where: { id } });
     if (!user || user.type !== 'AGENT') {
+      await createAuditLog({
+        actorId,
+        action: 'agent.invoke',
+        targetType: 'AGENT',
+        targetId: id,
+        success: false,
+        metadata: { reason: 'not-found' },
+      });
       return reply.status(404).send({ error: 'Agent not found' });
     }
 
     const agent = agentRegistry.get(id);
     if (!agent) {
+      await createAuditLog({
+        actorId,
+        action: 'agent.invoke',
+        targetType: 'AGENT',
+        targetId: id,
+        success: false,
+        metadata: { reason: 'service-not-registered' },
+      });
       return reply.status(400).send({ error: 'Agent service not registered' });
     }
 
@@ -299,6 +371,15 @@ export async function agentRoutes(app: FastifyInstance) {
         chunks.push(msg.content);
       }
     }
+
+    await createAuditLog({
+      actorId,
+      action: 'agent.invoke',
+      targetType: 'AGENT',
+      targetId: id,
+      threadId: threadId || null,
+      metadata: { depth: depth || 0, messageCount: Array.isArray(messages) ? messages.length : 0 },
+    });
 
     return reply.send({
       response: chunks.join(''),

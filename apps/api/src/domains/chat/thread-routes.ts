@@ -1,5 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import { prisma } from '../../prisma';
+import { createAuditLog } from '../../services/audit-log';
+import { assertThreadMember } from '../../services/thread-access';
 
 export async function threadRoutes(app: FastifyInstance) {
   // Create thread
@@ -12,6 +14,14 @@ export async function threadRoutes(app: FastifyInstance) {
     }
 
     const allMemberIds = Array.from(new Set([userId, ...(memberIds || [])]));
+    const existingUsers = await prisma.user.findMany({
+      where: { id: { in: allMemberIds } },
+      select: { id: true },
+    });
+
+    if (existingUsers.length !== allMemberIds.length) {
+      return reply.status(400).send({ error: 'One or more memberIds are invalid' });
+    }
 
     // For DIRECT threads, ensure exactly 2 members and no existing direct thread
     if (type === 'DIRECT') {
@@ -135,23 +145,11 @@ export async function threadRoutes(app: FastifyInstance) {
     const userId = (request as any).user.userId;
     const { id } = request.params as any;
 
-    const thread = await prisma.thread.findUnique({
-      where: { id },
-      include: {
-        members: {
-          include: { user: true },
-        },
-      },
-    });
-
-    if (!thread) {
-      return reply.status(404).send({ error: 'Thread not found' });
+    const access = await assertThreadMember(id, userId);
+    if (!access.ok) {
+      return reply.status(access.statusCode).send({ error: access.error });
     }
-
-    const isMember = thread.members.some((m) => m.userId === userId);
-    if (!isMember) {
-      return reply.status(403).send({ error: 'Not a member of this thread' });
-    }
+    const thread = access.thread;
 
     return reply.send({
       thread: {
@@ -175,6 +173,95 @@ export async function threadRoutes(app: FastifyInstance) {
           joinedAt: m.joinedAt.toISOString(),
         })),
       },
+    });
+  });
+
+  app.post('/:id/members', { preHandler: [(app as any).authenticate] }, async (request, reply) => {
+    const actorId = (request as any).user.userId;
+    const { id: threadId } = request.params as any;
+    const { memberIds } = request.body as any;
+
+    if (!Array.isArray(memberIds) || memberIds.length === 0) {
+      return reply.status(400).send({ error: 'memberIds is required' });
+    }
+
+    const access = await assertThreadMember(threadId, actorId);
+    if (!access.ok) {
+      await createAuditLog({
+        actorId,
+        action: 'thread.member.invite',
+        targetType: 'THREAD',
+        targetId: threadId,
+        threadId,
+        success: false,
+        metadata: { reason: access.error, memberIds },
+      });
+      return reply.status(access.statusCode).send({ error: access.error });
+    }
+
+    const uniqueMemberIds = Array.from(new Set(memberIds as string[]));
+    const users = await prisma.user.findMany({
+      where: { id: { in: uniqueMemberIds } },
+      select: { id: true },
+    });
+
+    if (users.length !== uniqueMemberIds.length) {
+      await createAuditLog({
+        actorId,
+        action: 'thread.member.invite',
+        targetType: 'THREAD',
+        targetId: threadId,
+        threadId,
+        success: false,
+        metadata: { reason: 'invalid-member', memberIds: uniqueMemberIds },
+      });
+      return reply.status(400).send({ error: 'One or more memberIds are invalid' });
+    }
+
+    for (const memberId of uniqueMemberIds) {
+      const existingMember = await prisma.threadMember.findUnique({
+        where: { threadId_userId: { threadId, userId: memberId } },
+      });
+      if (!existingMember) {
+        await prisma.threadMember.create({
+          data: { threadId, userId: memberId },
+        });
+      }
+    }
+
+    const updatedThread = await prisma.thread.findUnique({
+      where: { id: threadId },
+      include: {
+        members: {
+          include: { user: true },
+        },
+      },
+    });
+
+    await createAuditLog({
+      actorId,
+      action: 'thread.member.invite',
+      targetType: 'THREAD',
+      targetId: threadId,
+      threadId,
+      metadata: { memberIds: uniqueMemberIds },
+    });
+
+    return reply.status(200).send({
+      members: updatedThread?.members.map((member) => ({
+        id: member.id,
+        threadId: member.threadId,
+        userId: member.userId,
+        user: {
+          id: member.user.id,
+          username: member.user.username,
+          nickname: member.user.nickname,
+          type: member.user.type,
+          status: member.user.status,
+          createdAt: member.user.createdAt.toISOString(),
+        },
+        joinedAt: member.joinedAt.toISOString(),
+      })) || [],
     });
   });
 }

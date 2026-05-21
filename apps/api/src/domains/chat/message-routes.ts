@@ -1,6 +1,8 @@
 import { FastifyInstance } from 'fastify';
 import { prisma } from '../../prisma';
 import { parseMentions, dispatchAgents } from '../../services/agent-dispatcher';
+import { createAuditLog } from '../../services/audit-log';
+import { assertThreadMember } from '../../services/thread-access';
 
 export async function messageRoutes(app: FastifyInstance) {
   // Send message
@@ -13,18 +15,9 @@ export async function messageRoutes(app: FastifyInstance) {
       return reply.status(400).send({ error: 'Content is required' });
     }
 
-    const thread = await prisma.thread.findUnique({
-      where: { id: threadId },
-      include: { members: true },
-    });
-
-    if (!thread) {
-      return reply.status(404).send({ error: 'Thread not found' });
-    }
-
-    const isMember = thread.members.some((m) => m.userId === userId);
-    if (!isMember) {
-      return reply.status(403).send({ error: 'Not a member of this thread' });
+    const access = await assertThreadMember(threadId, userId);
+    if (!access.ok) {
+      return reply.status(access.statusCode).send({ error: access.error });
     }
 
     const message = await prisma.message.create({
@@ -53,6 +46,18 @@ export async function messageRoutes(app: FastifyInstance) {
         senderId: userId,
         content,
         mentions: allMentions,
+      }).then(async (result) => {
+        if (result.skippedAgents.length > 0) {
+          await createAuditLog({
+            actorId: userId,
+            action: 'message.mention.dispatch',
+            targetType: 'THREAD',
+            targetId: threadId,
+            threadId,
+            success: false,
+            metadata: { skippedAgents: result.skippedAgents },
+          });
+        }
       }).catch((err) => {
         console.error('[REST] Agent dispatch error', err);
       });
@@ -85,18 +90,9 @@ export async function messageRoutes(app: FastifyInstance) {
     const { id: threadId } = request.params as any;
     const { cursor, limit = '20' } = request.query as any;
 
-    const thread = await prisma.thread.findUnique({
-      where: { id: threadId },
-      include: { members: true },
-    });
-
-    if (!thread) {
-      return reply.status(404).send({ error: 'Thread not found' });
-    }
-
-    const isMember = thread.members.some((m) => m.userId === userId);
-    if (!isMember) {
-      return reply.status(403).send({ error: 'Not a member of this thread' });
+    const access = await assertThreadMember(threadId, userId);
+    if (!access.ok) {
+      return reply.status(access.statusCode).send({ error: access.error });
     }
 
     const take = Math.min(parseInt(limit as string, 10) || 20, 100);

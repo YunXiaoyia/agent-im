@@ -9,24 +9,24 @@ import { messageRoutes } from './domains/chat/message-routes';
 import { agentRoutes } from './domains/agents/routes';
 import { createSocketServer } from './websocket';
 import { registerDefaultAgents } from './services/agent-init';
+import { getConfig } from './config';
+import { authenticateRequest, requireAdmin } from './services/auth';
 
+const config = getConfig();
 const app = fastify({ logger: true });
 
-app.register(cors, { origin: true, credentials: true });
-app.register(jwt, { secret: process.env.JWT_SECRET || 'change-me-in-production' });
+app.register(cors, {
+  origin: config.isTest ? true : config.corsAllowlist,
+  credentials: true,
+});
+app.register(jwt, { secret: config.jwtSecret });
 
 app.addHook('onReady', async () => {
   await registerDefaultAgents();
 });
 
-app.decorate('authenticate', async (request: any, reply: any) => {
-  try {
-    const decoded = await request.jwtVerify();
-    request.user = decoded;
-  } catch (err) {
-    reply.status(401).send({ error: 'Unauthorized' });
-  }
-});
+app.decorate('authenticate', authenticateRequest);
+app.decorate('requireAdmin', requireAdmin);
 
 app.register(authRoutes, { prefix: '/api/auth' });
 app.register(userRoutes, { prefix: '/api/users' });
@@ -42,7 +42,7 @@ createSocketServer(httpServer);
 
 const start = async () => {
   try {
-    const port = Number(process.env.PORT) || 3001;
+    const port = config.port;
     await app.listen({ port, host: '0.0.0.0' });
     app.log.info(`Server listening on ${port}`);
   } catch (err) {
