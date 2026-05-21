@@ -1,59 +1,661 @@
+import { createHash, randomUUID } from 'crypto';
+import { AgentInvocationOrigin, AgentInvocationState, type AgentInvocationDTO, type MessageDTO, type SkillDTO } from '@agent-im/shared';
 import { prisma } from '../prisma';
 import { agentRegistry } from './agent-registry';
-import { getSocketServer } from '../websocket';
-import type { MessageDTO, AgentMessage } from '@agent-im/shared';
 import { createAuditLog } from './audit-log';
+import { buildInvocationDto, buildMessageDto, createSystemMessage } from './chat-messages';
+import {
+  findInvocationById,
+  findInvocationByIdempotencyKey,
+  insertInvocationRow,
+  listInvocationsBySourceMessage,
+  type InvocationRow,
+  updateInvocationRow,
+} from './invocation-repo';
+import { findMessageIdByRequestKey, getMessageWithSenderById, insertMessageWithRequestKey } from './message-repo';
+import { getSocketServer, type SocketServerEmitter } from '../websocket';
+
+function getInvocationTimeoutMs() {
+  return Number(process.env.AGENT_INVOCATION_TIMEOUT_MS || 60000);
+}
 
 export interface DispatchContext {
   threadId: string;
   senderId: string;
+  sourceMessageId: string;
   content: string;
   mentions: string[];
+  origin: AgentInvocationOrigin;
 }
 
 export interface DispatchResult {
   dispatchedAgentIds: string[];
+  invocationIds: string[];
   skippedAgents: Array<{
     agentUserId: string;
     reason: 'not-agent' | 'not-thread-member' | 'service-not-registered';
   }>;
 }
 
-/**
- * Parse mentions from content by looking for @username patterns.
- * Returns a deduplicated array of user IDs.
- */
-export async function parseMentions(content: string, explicitMentions: string[] = []): Promise<string[]> {
-  const mentionSet = new Set<string>(explicitMentions || []);
+export interface SendUserMessageInput {
+  threadId: string;
+  senderId: string;
+  content: string;
+  explicitMentions?: string[];
+  requestKey?: string | null;
+  origin: AgentInvocationOrigin.REST | AgentInvocationOrigin.WS;
+}
 
-  // Parse @username from content
-  const mentionRegex = /@([a-zA-Z0-9_\-\u4e00-\u9fa5]+)/g;
-  const usernames: string[] = [];
-  let match;
-  while ((match = mentionRegex.exec(content)) !== null) {
-    usernames.push(match[1]);
+export interface SendUserMessageResult {
+  message: MessageDTO;
+  parsedMentions: string[];
+  requestKey: string;
+  dispatch: DispatchResult;
+  created: boolean;
+}
+
+type InvocationTerminalState =
+  | AgentInvocationState.COMPLETED
+  | AgentInvocationState.FAILED
+  | AgentInvocationState.TIMED_OUT
+  | AgentInvocationState.CANCELED;
+
+type RuntimeInvocationState = {
+  controller: AbortController;
+  timeout: NodeJS.Timeout | null;
+  finalized: boolean;
+  placeholderMessageId: string | null;
+  endedTyping: boolean;
+};
+
+const runtimeInvocations = new Map<string, RuntimeInvocationState>();
+
+function createInvocationIdempotencyKey(sourceMessageId: string, agentUserId: string, parentInvocationId?: string | null) {
+  const raw = parentInvocationId ? `${sourceMessageId}:${agentUserId}:${parentInvocationId}` : `${sourceMessageId}:${agentUserId}:root`;
+  return createHash('sha256').update(raw).digest('hex');
+}
+
+function isTerminalState(state: string): state is InvocationTerminalState {
+  return [
+    AgentInvocationState.COMPLETED,
+    AgentInvocationState.FAILED,
+    AgentInvocationState.TIMED_OUT,
+    AgentInvocationState.CANCELED,
+  ].includes(state as InvocationTerminalState);
+}
+
+function emitInvocationUpdate(io: SocketServerEmitter | null, invocation: AgentInvocationDTO) {
+  io?.to(`thread:${invocation.threadId}`).emit('invocation:update', { invocation });
+}
+
+function emitTyping(io: SocketServerEmitter | null, threadId: string, invocationId: string, agentId: string, agentName: string, active: boolean) {
+  io?.to(`thread:${threadId}`).emit('agent:typing', {
+    invocationId,
+    agentId,
+    agentName,
+    threadId,
+    active,
+  });
+}
+
+async function emitSystemMessageToThread(threadId: string, content: string) {
+  const io = getSocketServer();
+  const { dto } = await createSystemMessage(threadId, content);
+  io?.to(`thread:${threadId}`).emit('message:new', dto);
+  return dto;
+}
+
+async function findInvocation(invocationId: string) {
+  return findInvocationById(invocationId);
+}
+
+async function fetchThreadMessageContext(threadId: string): Promise<MessageDTO[]> {
+  const recentMessages = await prisma.message.findMany({
+    where: { threadId },
+    orderBy: { createdAt: 'desc' },
+    take: 20,
+    include: { sender: true },
+  });
+
+  return recentMessages.reverse().map((message) => buildMessageDto(message));
+}
+
+async function fetchAgentSkills(agentUserId: string): Promise<SkillDTO[]> {
+  const agentSkills = await prisma.agentSkill.findMany({
+    where: { agentId: agentUserId },
+    include: { skill: true },
+  });
+
+  return agentSkills.map(({ skill }) => ({
+    id: skill.id,
+    name: skill.name,
+    description: skill.description,
+    handler: skill.handler,
+    createdAt: skill.createdAt.toISOString(),
+  }));
+}
+
+async function ensureInvocationPlaceholder(invocationId: string, threadId: string, agentUserId: string) {
+  const invocation = await findInvocationById(invocationId);
+  if (!invocation) {
+    throw new Error(`Invocation ${invocationId} not found`);
   }
 
-  if (usernames.length > 0) {
-    const users = await prisma.user.findMany({
-      where: { username: { in: usernames } },
-      select: { id: true, username: true },
-    });
-    for (const user of users) {
-      mentionSet.add(user.id);
+  if (invocation.placeholderMessageId) {
+    const existing = await getMessageWithSenderById(invocation.placeholderMessageId);
+    if (existing) {
+      return {
+        invocation,
+        placeholder: existing,
+        dto: buildMessageDto(existing),
+      };
     }
   }
 
-  return Array.from(mentionSet);
+  const placeholderId = randomUUID();
+  await insertMessageWithRequestKey({
+    id: placeholderId,
+    threadId,
+    senderId: agentUserId,
+    content: '',
+    mentions: null,
+    type: 'TEXT',
+    requestKey: `agent-placeholder:${invocationId}`,
+  });
+  const placeholder = await getMessageWithSenderById(placeholderId);
+  if (!placeholder) {
+    throw new Error(`Placeholder ${placeholderId} not found`);
+  }
+
+  await updateInvocationRow(invocationId, { placeholderMessageId: placeholder.id });
+  const updatedInvocation = await findInvocationById(invocationId);
+  if (!updatedInvocation) {
+    throw new Error(`Invocation ${invocationId} not found after placeholder update`);
+  }
+
+  return {
+    invocation: updatedInvocation,
+    placeholder,
+    dto: buildMessageDto(placeholder),
+  };
 }
 
-/**
- * Dispatch agent responses for mentioned agents in a thread.
- */
+async function markInvocationState(
+  invocationId: string,
+  state: AgentInvocationState,
+  options?: {
+    canceledById?: string | null;
+    errorMessage?: string | null;
+    errorMessageId?: string | null;
+    startedAt?: Date | null;
+    finishedAt?: Date | null;
+  }
+) {
+  await updateInvocationRow(invocationId, {
+    state,
+    canceledById: options?.canceledById,
+    errorMessage: options?.errorMessage,
+    errorMessageId: options?.errorMessageId,
+    startedAt: options?.startedAt,
+    finishedAt: options?.finishedAt,
+  });
+  const invocation = await findInvocationById(invocationId);
+  if (!invocation) {
+    throw new Error(`Invocation ${invocationId} not found after update`);
+  }
+  return buildInvocationDto(invocation);
+}
+
+async function finalizeInvocation(
+  invocationId: string,
+  state: InvocationTerminalState,
+  options?: {
+    canceledById?: string | null;
+    errorMessage?: string | null;
+    emitSystemError?: boolean;
+  }
+) {
+  const io = getSocketServer();
+  const runtime = runtimeInvocations.get(invocationId);
+  if (runtime?.finalized) {
+    const existing = await findInvocation(invocationId);
+    return existing ? buildInvocationDto(existing) : null;
+  }
+  if (runtime) {
+    runtime.finalized = true;
+    if (runtime.timeout) {
+      clearTimeout(runtime.timeout);
+      runtime.timeout = null;
+    }
+  }
+
+  const invocation = await findInvocation(invocationId);
+  if (!invocation) {
+    runtimeInvocations.delete(invocationId);
+    return null;
+  }
+
+  const agentUser = await prisma.user.findUnique({
+    where: { id: invocation.agentUserId },
+    select: { username: true, nickname: true },
+  });
+  const agentName = agentUser?.nickname || agentUser?.username || invocation.agentUserId;
+
+  let errorMessageId: string | null = invocation.errorMessageId;
+  if (options?.emitSystemError && options.errorMessage) {
+    const systemMessage = await emitSystemMessageToThread(invocation.threadId, options.errorMessage);
+    errorMessageId = systemMessage.id;
+  }
+
+  if (state === AgentInvocationState.COMPLETED && invocation.placeholderMessageId) {
+    const updatedMessage = await prisma.message.findUnique({
+      where: { id: invocation.placeholderMessageId },
+      include: { sender: true },
+    });
+    if (updatedMessage) {
+      io?.to(`thread:${invocation.threadId}`).emit('message:new', buildMessageDto(updatedMessage));
+    }
+  } else if (invocation.placeholderMessageId) {
+    const placeholder = await prisma.message.findUnique({
+      where: { id: invocation.placeholderMessageId },
+    });
+    if (placeholder) {
+      await prisma.message.delete({ where: { id: placeholder.id } });
+    }
+  }
+
+  await updateInvocationRow(invocationId, {
+    state,
+    canceledById: options?.canceledById ?? invocation.canceledById,
+    errorMessage: options?.errorMessage ?? invocation.errorMessage,
+    errorMessageId,
+    finishedAt: new Date(),
+  });
+  const updated = await findInvocationById(invocationId);
+  if (!updated) {
+    throw new Error(`Invocation ${invocationId} not found after finalize`);
+  }
+
+  if (runtime && !runtime.endedTyping) {
+    emitTyping(io, updated.threadId, updated.id, updated.agentUserId, agentName, false);
+    runtime.endedTyping = true;
+  }
+
+  runtimeInvocations.delete(invocationId);
+  const dto = buildInvocationDto(updated);
+  emitInvocationUpdate(io, dto);
+  return dto;
+}
+
+async function createInvocationRecord(input: {
+  threadId: string;
+  agentUserId: string;
+  sourceMessageId: string;
+  triggerUserId: string;
+  parentInvocationId?: string | null;
+  depth: number;
+  origin: AgentInvocationOrigin;
+}) {
+  const idempotencyKey = createInvocationIdempotencyKey(input.sourceMessageId, input.agentUserId, input.parentInvocationId);
+  const invocationId = randomUUID();
+  const rootInvocationId = input.parentInvocationId
+    ? (await findInvocationById(input.parentInvocationId))?.rootInvocationId || input.parentInvocationId
+    : invocationId;
+
+  const existing = await findInvocationByIdempotencyKey(idempotencyKey);
+  if (existing) {
+    return { invocation: existing, isNew: false };
+  }
+
+  const createdAt = new Date();
+  const created: InvocationRow = {
+    id: invocationId,
+    threadId: input.threadId,
+    agentUserId: input.agentUserId,
+    sourceMessageId: input.sourceMessageId,
+    parentInvocationId: input.parentInvocationId ?? null,
+    rootInvocationId,
+    depth: input.depth,
+    origin: input.origin,
+    state: AgentInvocationState.PENDING,
+    placeholderMessageId: null,
+    errorMessageId: null,
+    triggerUserId: input.triggerUserId,
+    canceledById: null,
+    idempotencyKey,
+    errorMessage: null,
+    createdAt,
+    startedAt: null,
+    finishedAt: null,
+  };
+  await insertInvocationRow(created);
+
+  return { invocation: created, isNew: true };
+}
+
+type InvocationContext = {
+  invocation: InvocationRow;
+  agentUser: { id: string; username: string; nickname: string | null };
+  sourceMessage: NonNullable<Awaited<ReturnType<typeof getMessageWithSenderById>>>;
+  thread: NonNullable<
+    Awaited<
+      ReturnType<
+        typeof prisma.thread.findUnique<{
+          where: { id: string };
+          include: { members: { include: { user: true } } };
+        }>
+      >
+    >
+  >;
+};
+
+async function loadInvocationContext(invocationId: string): Promise<InvocationContext> {
+  const invocation = await findInvocationById(invocationId);
+  if (!invocation) {
+    throw new Error(`Invocation ${invocationId} not found`);
+  }
+
+  const [agentUser, sourceMessage, thread] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: invocation.agentUserId },
+      select: { id: true, username: true, nickname: true },
+    }),
+    getMessageWithSenderById(invocation.sourceMessageId),
+    prisma.thread.findUnique({
+      where: { id: invocation.threadId },
+      include: { members: { include: { user: true } } },
+    }),
+  ]);
+
+  if (!agentUser || !sourceMessage || !thread) {
+    throw new Error(`Invocation ${invocationId} context is incomplete`);
+  }
+
+  return {
+    invocation,
+    agentUser,
+    sourceMessage,
+    thread,
+  };
+}
+
+async function dispatchSingleInvocation(invocationId: string) {
+  const io = getSocketServer();
+  const { invocation, agentUser, sourceMessage, thread } = await loadInvocationContext(invocationId);
+
+  if (isTerminalState(invocation.state)) {
+    emitInvocationUpdate(io, buildInvocationDto(invocation));
+    return buildInvocationDto(invocation);
+  }
+
+  const agent = agentRegistry.get(invocation.agentUserId);
+  if (!agent) {
+    return finalizeInvocation(invocationId, AgentInvocationState.FAILED, {
+      errorMessage: `Agent ${agentUser.nickname || agentUser.username} is not available.`,
+      emitSystemError: true,
+    });
+  }
+
+  const availableAgents = thread.members
+    .filter((member: NonNullable<typeof thread>['members'][number]) => member.user.type === 'AGENT')
+    .map((member: NonNullable<typeof thread>['members'][number]) => member.userId);
+  const contextMessages = await fetchThreadMessageContext(invocation.threadId);
+  const skills = await fetchAgentSkills(invocation.agentUserId);
+  const { placeholder, dto: placeholderDto } = await ensureInvocationPlaceholder(
+    invocation.id,
+    invocation.threadId,
+    invocation.agentUserId
+  );
+
+  io?.to(`thread:${invocation.threadId}`).emit('message:new', placeholderDto);
+
+  const controller = new AbortController();
+  const runtime: RuntimeInvocationState = {
+    controller,
+    timeout: null,
+    finalized: false,
+    placeholderMessageId: placeholder.id,
+    endedTyping: false,
+  };
+  runtimeInvocations.set(invocation.id, runtime);
+
+  const runningDto = await markInvocationState(invocation.id, AgentInvocationState.RUNNING, {
+    startedAt: invocation.startedAt ?? new Date(),
+  });
+  emitInvocationUpdate(io, runningDto);
+
+  emitTyping(
+    io,
+    invocation.threadId,
+    invocation.id,
+    invocation.agentUserId,
+    agentUser.nickname || agentUser.username,
+    true
+  );
+
+  runtime.timeout = setTimeout(() => {
+    runtime.controller.abort('timeout');
+    void finalizeInvocation(invocation.id, AgentInvocationState.TIMED_OUT, {
+      errorMessage: `Agent ${agentUser.nickname || agentUser.username} timed out.`,
+      emitSystemError: true,
+    });
+  }, getInvocationTimeoutMs());
+
+  const a2aHandoffs: Array<{ targetAgentId: string; message: string }> = [];
+  const chunks: string[] = [];
+
+  try {
+    for await (const msg of agent.invoke({
+      threadId: invocation.threadId,
+      messages: contextMessages,
+      mentionedBy: invocation.triggerUserId || sourceMessage.senderId,
+      availableAgents,
+      depth: invocation.depth,
+      skills,
+      abortSignal: controller.signal,
+    })) {
+      if (controller.signal.aborted) {
+        break;
+      }
+
+      if (msg.type === 'text') {
+        chunks.push(msg.content);
+        await prisma.message.update({
+          where: { id: placeholder.id },
+          data: { content: chunks.join('') },
+        });
+        io?.to(`thread:${invocation.threadId}`).emit('message:stream', {
+          invocationId: invocation.id,
+          messageId: placeholder.id,
+          threadId: invocation.threadId,
+          agentId: invocation.agentUserId,
+          chunk: msg.content,
+        });
+      } else if (msg.type === 'a2a_handoff') {
+        a2aHandoffs.push({ targetAgentId: msg.targetAgentId, message: msg.message });
+      }
+    }
+
+    if (controller.signal.aborted) {
+      const latest = await findInvocation(invocation.id);
+      if (!latest || latest.state !== AgentInvocationState.RUNNING) {
+        return latest ? buildInvocationDto(latest) : null;
+      }
+      return finalizeInvocation(invocation.id, AgentInvocationState.CANCELED, {
+        errorMessage: 'Invocation canceled',
+      });
+    }
+
+    await prisma.message.update({
+      where: { id: placeholder.id },
+      data: { content: chunks.join('') || '(no response)' },
+    });
+
+    const completed = await finalizeInvocation(invocation.id, AgentInvocationState.COMPLETED);
+
+    if (completed && invocation.depth < 1 && a2aHandoffs.length > 0) {
+      const agentConfig = await prisma.agentConfig.findUnique({ where: { userId: invocation.agentUserId } });
+      const strategy = (agentConfig?.parameters ? JSON.parse(agentConfig.parameters)?.a2aStrategy : null) || 'serial';
+      const handoffs =
+        strategy === 'parallel'
+          ? availableAgents
+              .filter((agentId: string) => agentId !== invocation.agentUserId)
+              .map((targetAgentId: string) => ({
+                targetAgentId,
+                message: a2aHandoffs[0]?.message || '',
+              }))
+          : [a2aHandoffs[0]];
+
+      for (const handoff of handoffs.filter(Boolean) as Array<{ targetAgentId: string; message: string }>) {
+        io?.to(`thread:${invocation.threadId}`).emit('agent:a2a', {
+          fromAgentId: invocation.agentUserId,
+          toAgentId: handoff.targetAgentId,
+          threadId: invocation.threadId,
+          content: handoff.message,
+        });
+
+        const targetUser = await prisma.user.findUnique({ where: { id: handoff.targetAgentId } });
+        if (!targetUser || targetUser.type !== 'AGENT') {
+          continue;
+        }
+
+        const membership = await prisma.threadMember.findUnique({
+          where: { threadId_userId: { threadId: invocation.threadId, userId: handoff.targetAgentId } },
+        });
+        if (!membership) {
+          continue;
+        }
+
+        const { invocation: childInvocation, isNew } = await createInvocationRecord({
+          threadId: invocation.threadId,
+          agentUserId: handoff.targetAgentId,
+          sourceMessageId: placeholder.id,
+          triggerUserId: invocation.agentUserId,
+          parentInvocationId: invocation.id,
+          depth: invocation.depth + 1,
+          origin: AgentInvocationOrigin.A2A,
+        });
+
+        emitInvocationUpdate(io, buildInvocationDto(childInvocation));
+        if (isNew) {
+          void dispatchSingleInvocation(childInvocation.id);
+        }
+      }
+    }
+
+    return completed;
+  } catch (error: any) {
+    if (controller.signal.aborted && error?.name === 'AbortError') {
+      return finalizeInvocation(invocation.id, AgentInvocationState.CANCELED, {
+        errorMessage: 'Invocation canceled',
+      });
+    }
+
+    return finalizeInvocation(invocation.id, AgentInvocationState.FAILED, {
+      errorMessage: `Agent ${agentUser.nickname || agentUser.username} error: ${error?.message || 'Unknown error'}`,
+      emitSystemError: true,
+    });
+  }
+}
+
+export async function cancelInvocation(invocationId: string, canceledById: string) {
+  const invocation = await findInvocation(invocationId);
+  if (!invocation) {
+    return { ok: false as const, statusCode: 404, error: 'Invocation not found' };
+  }
+
+  if (isTerminalState(invocation.state)) {
+    return { ok: true as const, invocation: buildInvocationDto(invocation) };
+  }
+
+  const runtime = runtimeInvocations.get(invocationId);
+  if (runtime) {
+    runtime.controller.abort('canceled');
+  }
+
+  const dto = await finalizeInvocation(invocationId, AgentInvocationState.CANCELED, {
+    canceledById,
+    errorMessage: 'Invocation canceled',
+  });
+
+  return {
+    ok: true as const,
+    invocation: dto,
+  };
+}
+
+export async function getInvocation(invocationId: string) {
+  const invocation = await findInvocation(invocationId);
+  return invocation ? buildInvocationDto(invocation) : null;
+}
+
+export async function sendUserMessage(input: SendUserMessageInput): Promise<SendUserMessageResult> {
+  const requestKey = input.requestKey?.trim() || randomUUID();
+
+  const existingMessageId = await findMessageIdByRequestKey(input.threadId, input.senderId, requestKey);
+  const existingMessage = existingMessageId ? await getMessageWithSenderById(existingMessageId) : null;
+
+  let messageRecord = existingMessage;
+  let created = false;
+  if (!messageRecord) {
+    const mentions = await parseMentions(input.content, input.explicitMentions || []);
+    const messageId = randomUUID();
+    await insertMessageWithRequestKey({
+      id: messageId,
+      threadId: input.threadId,
+      senderId: input.senderId,
+      content: input.content,
+      mentions: mentions.length > 0 ? JSON.stringify(mentions) : null,
+      requestKey,
+      type: 'TEXT',
+    });
+    messageRecord = await getMessageWithSenderById(messageId);
+
+    await prisma.thread.update({
+      where: { id: input.threadId },
+      data: { updatedAt: new Date() },
+    });
+    created = true;
+  }
+
+  if (!messageRecord) {
+    throw new Error('Message creation failed');
+  }
+
+  const parsedMentions = messageRecord.mentions ? JSON.parse(messageRecord.mentions) : [];
+  const existingInvocations = await listInvocationsBySourceMessage(messageRecord.id);
+
+  const dispatch =
+    existingInvocations.length > 0
+      ? {
+          dispatchedAgentIds: [],
+          invocationIds: existingInvocations.map((item: { id: string }) => item.id),
+          skippedAgents: [],
+        }
+      : await dispatchAgents({
+          threadId: input.threadId,
+          senderId: input.senderId,
+          sourceMessageId: messageRecord.id,
+          content: messageRecord.content,
+          mentions: parsedMentions,
+          origin: input.origin,
+        });
+
+  return {
+    message: buildMessageDto(messageRecord),
+    parsedMentions,
+    requestKey,
+    dispatch,
+    created,
+  };
+}
+
 export async function dispatchAgents(context: DispatchContext): Promise<DispatchResult> {
-  const { threadId, senderId, content, mentions } = context;
+  const { threadId, senderId, sourceMessageId, mentions, origin } = context;
+  const io = getSocketServer();
   const result: DispatchResult = {
     dispatchedAgentIds: [],
+    invocationIds: [],
     skippedAgents: [],
   };
 
@@ -61,24 +663,18 @@ export async function dispatchAgents(context: DispatchContext): Promise<Dispatch
     return result;
   }
 
-  // Verify thread exists and get members
   const thread = await prisma.thread.findUnique({
     where: { id: threadId },
     include: { members: { include: { user: true } } },
   });
 
   if (!thread) {
-    console.error('[AgentDispatcher] Thread not found:', threadId);
     return result;
   }
 
-  const memberIds = new Set(thread.members.map((m) => m.userId));
-  const availableAgents = thread.members
-    .filter((m) => m.user.type === 'AGENT')
-    .map((m) => m.userId);
+  const memberIds = new Set(thread.members.map((member) => member.userId));
 
   for (const agentUserId of mentions) {
-    // Only dispatch to agents
     const agentUser = await prisma.user.findUnique({ where: { id: agentUserId } });
     if (!agentUser || agentUser.type !== 'AGENT') {
       result.skippedAgents.push({ agentUserId, reason: 'not-agent' });
@@ -87,7 +683,7 @@ export async function dispatchAgents(context: DispatchContext): Promise<Dispatch
 
     if (!memberIds.has(agentUserId)) {
       result.skippedAgents.push({ agentUserId, reason: 'not-thread-member' });
-      await emitSystemMessage(
+      await emitSystemMessageToThread(
         threadId,
         `Agent ${agentUser.nickname || agentUser.username} is not in this thread. Please invite the agent explicitly before using @mention.`
       );
@@ -106,270 +702,50 @@ export async function dispatchAgents(context: DispatchContext): Promise<Dispatch
     const agentService = agentRegistry.get(agentUserId);
     if (!agentService) {
       result.skippedAgents.push({ agentUserId, reason: 'service-not-registered' });
-      console.error('[AgentDispatcher] Agent service not registered:', agentUserId);
-      await emitSystemMessage(threadId, `Agent ${agentUser.nickname || agentUser.username} is not available.`);
+      await emitSystemMessageToThread(threadId, `Agent ${agentUser.nickname || agentUser.username} is not available.`);
       continue;
     }
 
-    // Build context and run agent in background
-    // Fire-and-forget: do not await so WebSocket response is not blocked
-    runAgentInvocation(agentUserId, agentUser.nickname || agentUser.username, threadId, senderId, availableAgents).catch((err: any) => {
-      console.error('[AgentDispatcher] Agent invocation error:', err);
+    const { invocation, isNew } = await createInvocationRecord({
+      threadId,
+      agentUserId,
+      sourceMessageId,
+      triggerUserId: senderId,
+      depth: 0,
+      origin,
     });
+
     result.dispatchedAgentIds.push(agentUserId);
+    result.invocationIds.push(invocation.id);
+    emitInvocationUpdate(io, buildInvocationDto(invocation));
+
+    if (isNew && !isTerminalState(invocation.state)) {
+      void dispatchSingleInvocation(invocation.id);
+    }
   }
 
   return result;
 }
 
-async function runAgentInvocation(
-  agentUserId: string,
-  agentName: string,
-  threadId: string,
-  mentionedBy: string,
-  availableAgents: string[],
-  depth = 0
-): Promise<void> {
-  const io = getSocketServer();
+export async function parseMentions(content: string, explicitMentions: string[] = []): Promise<string[]> {
+  const mentionSet = new Set<string>(explicitMentions || []);
+  const mentionRegex = /@([a-zA-Z0-9_\-\u4e00-\u9fa5]+)/g;
+  const usernames: string[] = [];
+  let match: RegExpExecArray | null;
 
-  try {
-    // Fetch recent messages for context
-    const recentMessages = await prisma.message.findMany({
-      where: { threadId },
-      orderBy: { createdAt: 'desc' },
-      take: 20,
-      include: { sender: true },
-    });
-
-    const messageDtos: MessageDTO[] = recentMessages.reverse().map((m) => ({
-      id: m.id,
-      threadId: m.threadId,
-      senderId: m.senderId,
-      sender: {
-        id: m.sender.id,
-        username: m.sender.username,
-        nickname: m.sender.nickname,
-        type: m.sender.type as any,
-        status: m.sender.status as any,
-        createdAt: m.sender.createdAt.toISOString(),
-      },
-      type: m.type as any,
-      content: m.content,
-      mentions: m.mentions ? JSON.parse(m.mentions) : [],
-      createdAt: m.createdAt.toISOString(),
-    }));
-
-    // Load agent skills for context enrichment
-    const agentSkills = await prisma.agentSkill.findMany({
-      where: { agentId: agentUserId },
-      include: { skill: true },
-    });
-    const skillDtos = agentSkills.map((as) => ({
-      id: as.skill.id,
-      name: as.skill.name,
-      description: as.skill.description,
-      handler: as.skill.handler,
-      createdAt: as.skill.createdAt.toISOString(),
-    }));
-
-    const chatContext = {
-      threadId,
-      messages: messageDtos,
-      mentionedBy,
-      availableAgents,
-      depth,
-      skills: skillDtos,
-    };
-
-    // Create placeholder message
-    const placeholder = await prisma.message.create({
-      data: {
-        threadId,
-        senderId: agentUserId,
-        content: '',
-        type: 'TEXT',
-      },
-      include: { sender: true },
-    });
-
-    // Broadcast agent:typing
-    io?.to(`thread:${threadId}`).emit('agent:typing', {
-      agentId: agentUserId,
-      agentName,
-      threadId,
-    });
-
-    const agent = agentRegistry.get(agentUserId);
-    if (!agent) {
-      throw new Error('Agent not registered');
-    }
-
-    const chunks: string[] = [];
-    let hasA2a = false;
-    let a2aTarget: string | null = null;
-    let a2aMessage: string | null = null;
-
-    // Invoke with timeout protection (60s default)
-    const timeoutMs = 60000;
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      setTimeout(() => reject(new Error('Agent invocation timeout')), timeoutMs);
-    });
-
-    const invokePromise = (async () => {
-      for await (const msg of agent.invoke(chatContext)) {
-        if (msg.type === 'text') {
-          chunks.push(msg.content);
-          io?.to(`thread:${threadId}`).emit('message:stream', {
-            messageId: placeholder.id,
-            threadId,
-            agentId: agentUserId,
-            chunk: msg.content,
-          });
-        } else if (msg.type === 'a2a_handoff') {
-          hasA2a = true;
-          a2aTarget = msg.targetAgentId;
-          a2aMessage = msg.message;
-        }
-      }
-    })();
-
-    await Promise.race([invokePromise, timeoutPromise]);
-
-    const fullContent = chunks.join('');
-
-    // Update placeholder with full content
-    await prisma.message.update({
-      where: { id: placeholder.id },
-      data: { content: fullContent || '(no response)' },
-    });
-
-    const updated = await prisma.message.findUnique({
-      where: { id: placeholder.id },
-      include: { sender: true },
-    });
-
-    if (updated) {
-      const messageDto: MessageDTO = {
-        id: updated.id,
-        threadId: updated.threadId,
-        senderId: updated.senderId,
-        sender: {
-          id: updated.sender.id,
-          username: updated.sender.username,
-          nickname: updated.sender.nickname,
-          type: updated.sender.type as any,
-          status: updated.sender.status as any,
-          createdAt: updated.sender.createdAt.toISOString(),
-        },
-        type: updated.type as any,
-        content: updated.content,
-        mentions: updated.mentions ? JSON.parse(updated.mentions) : [],
-        createdAt: updated.createdAt.toISOString(),
-      };
-
-      io?.to(`thread:${threadId}`).emit('message:new', messageDto);
-    }
-
-    // Handle A2A handoff if depth < 1
-    if (hasA2a && a2aTarget && depth < 1) {
-      // Determine strategy from agent config (default serial)
-      const agentConfig = await prisma.agentConfig.findUnique({ where: { userId: agentUserId } });
-      const strategy = (agentConfig?.parameters ? JSON.parse(agentConfig.parameters)?.a2aStrategy : null) || 'serial';
-
-      const otherAgents = availableAgents.filter((id) => id !== agentUserId);
-
-      if (strategy === 'parallel' && otherAgents.length > 0) {
-        // Parallel: dispatch to all other agents simultaneously
-        for (const targetId of otherAgents) {
-          io?.to(`thread:${threadId}`).emit('agent:a2a', {
-            fromAgentId: agentUserId,
-            toAgentId: targetId,
-            threadId,
-            content: a2aMessage || '',
-          });
-
-          const targetUser = await prisma.user.findUnique({ where: { id: targetId } });
-          if (targetUser && targetUser.type === 'AGENT') {
-            const isMember = await prisma.threadMember.findUnique({
-              where: { threadId_userId: { threadId, userId: targetId } },
-            });
-            if (!isMember) {
-              await prisma.threadMember.create({
-                data: { threadId, userId: targetId },
-              });
-            }
-
-            // Fire-and-forget parallel invocation
-            runAgentInvocation(targetId, targetUser.nickname || targetUser.username, threadId, agentUserId, availableAgents, depth + 1).catch((err: any) => {
-              console.error('[AgentDispatcher] Parallel A2A invocation error:', err);
-            });
-          }
-        }
-      } else {
-        // Serial: dispatch only to the specified target
-        io?.to(`thread:${threadId}`).emit('agent:a2a', {
-          fromAgentId: agentUserId,
-          toAgentId: a2aTarget,
-          threadId,
-          content: a2aMessage || '',
-        });
-
-        const targetUser = await prisma.user.findUnique({ where: { id: a2aTarget } });
-        if (targetUser && targetUser.type === 'AGENT') {
-          const isMember = await prisma.threadMember.findUnique({
-            where: { threadId_userId: { threadId, userId: a2aTarget } },
-          });
-          if (!isMember) {
-            await prisma.threadMember.create({
-              data: { threadId, userId: a2aTarget },
-            });
-          }
-
-          await runAgentInvocation(a2aTarget, targetUser.nickname || targetUser.username, threadId, agentUserId, availableAgents, depth + 1);
-        }
-      }
-    }
-  } catch (err: any) {
-    console.error('[AgentDispatcher] Error invoking agent', agentUserId, err);
-    await emitSystemMessage(threadId, `Agent ${agentName} error: ${err.message || 'Unknown error'}`);
-  }
-}
-
-async function emitSystemMessage(threadId: string, content: string): Promise<void> {
-  const io = getSocketServer();
-  const systemUser = await prisma.user.findFirst({ where: { type: 'SYSTEM' } });
-  if (!systemUser) {
-    console.error('[AgentDispatcher] No SYSTEM user found');
-    return;
+  while ((match = mentionRegex.exec(content)) !== null) {
+    usernames.push(match[1]);
   }
 
-  const message = await prisma.message.create({
-    data: {
-      threadId,
-      senderId: systemUser.id,
-      content,
-      type: 'SYSTEM',
-    },
-    include: { sender: true },
-  });
+  if (usernames.length > 0) {
+    const users = await prisma.user.findMany({
+      where: { username: { in: usernames } },
+      select: { id: true },
+    });
+    for (const user of users) {
+      mentionSet.add(user.id);
+    }
+  }
 
-  const messageDto: MessageDTO = {
-    id: message.id,
-    threadId: message.threadId,
-    senderId: message.senderId,
-    sender: {
-      id: message.sender.id,
-      username: message.sender.username,
-      nickname: message.sender.nickname,
-      type: message.sender.type as any,
-      status: message.sender.status as any,
-      createdAt: message.sender.createdAt.toISOString(),
-    },
-    type: message.type as any,
-    content: message.content,
-    mentions: message.mentions ? JSON.parse(message.mentions) : [],
-    createdAt: message.createdAt.toISOString(),
-  };
-
-  io?.to(`thread:${threadId}`).emit('message:new', messageDto);
+  return Array.from(mentionSet);
 }

@@ -99,7 +99,12 @@ export default function MessageInput() {
       if (user) mentions.push(user.id);
     }
 
-    sendMessage(currentThread.id, content.trim(), mentions.length > 0 ? mentions : undefined);
+    sendMessage(
+      currentThread.id,
+      content.trim(),
+      mentions.length > 0 ? mentions : undefined,
+      `${Date.now()}-${Math.random().toString(36).slice(2)}`
+    );
     setContent('');
     setShowMention(false);
   };

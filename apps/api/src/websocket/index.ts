@@ -1,12 +1,10 @@
 import { Server as HttpServer } from 'http';
 import { Server as SocketIOServer, Socket } from 'socket.io';
 import jwt from 'jsonwebtoken';
-import { ClientToServerEvents, InterServerEvents, ServerToClientEvents, SocketData, UserStatus } from '@agent-im/shared';
-import type { MessageDTO } from '@agent-im/shared';
+import { AgentInvocationOrigin, ClientToServerEvents, InterServerEvents, ServerToClientEvents, SocketData } from '@agent-im/shared';
 import { getConfig } from '../config';
-import { prisma } from '../prisma';
 import { createAuditLog } from '../services/audit-log';
-import { parseMentions, dispatchAgents } from '../services/agent-dispatcher';
+import { cancelInvocation, getInvocation, sendUserMessage } from '../services/agent-dispatcher';
 import { registerPresenceConnection, unregisterPresenceConnection } from '../services/presence';
 import { assertThreadMember } from '../services/thread-access';
 
@@ -50,42 +48,6 @@ export function verifySocketToken(token?: string): { userId: string; username: s
   }
 
   return jwt.verify(token, JWT_SECRET) as { userId: string; username: string; type: string };
-}
-
-function buildMessageDto(message: {
-  id: string;
-  threadId: string;
-  senderId: string;
-  type: string;
-  content: string;
-  mentions: string | null;
-  createdAt: Date;
-  sender: {
-    id: string;
-    username: string;
-    nickname: string | null;
-    type: string;
-    status: string;
-    createdAt: Date;
-  };
-}): MessageDTO {
-  return {
-    id: message.id,
-    threadId: message.threadId,
-    senderId: message.senderId,
-    sender: {
-      id: message.sender.id,
-      username: message.sender.username,
-      nickname: message.sender.nickname,
-      type: message.sender.type as any,
-      status: message.sender.status as any,
-      createdAt: message.sender.createdAt.toISOString(),
-    },
-    type: message.type as any,
-    content: message.content,
-    mentions: message.mentions ? JSON.parse(message.mentions) : [],
-    createdAt: message.createdAt.toISOString(),
-  };
 }
 
 export async function registerSocketConnection(io: SocketServerEmitter, socket: SocketConnectionAdapter): Promise<void> {
@@ -166,7 +128,7 @@ export async function registerSocketConnection(io: SocketServerEmitter, socket: 
     }
   });
 
-  socket.onClientEvent('message:send', async ({ threadId, content, mentions }) => {
+  socket.onClientEvent('message:send', async ({ threadId, content, mentions, clientRequestId }) => {
     try {
       const access = await assertThreadMember(threadId, userId);
       if (!access.ok) {
@@ -186,22 +148,18 @@ export async function registerSocketConnection(io: SocketServerEmitter, socket: 
         return;
       }
 
-      const message = await prisma.message.create({
-        data: {
-          threadId,
-          senderId: userId,
-          content,
-          mentions: mentions ? JSON.stringify(mentions) : null,
-        },
-        include: { sender: true },
+      const result = await sendUserMessage({
+        threadId,
+        senderId: userId,
+        content,
+        explicitMentions: mentions || [],
+        requestKey: clientRequestId || null,
+        origin: AgentInvocationOrigin.WS,
       });
 
-      await prisma.thread.update({
-        where: { id: threadId },
-        data: { updatedAt: new Date() },
-      });
-
-      io.to(`thread:${threadId}`).emit('message:new', buildMessageDto(message));
+      if (result.created) {
+        io.to(`thread:${threadId}`).emit('message:new', result.message);
+      }
 
       await createAuditLog({
         actorId: userId,
@@ -209,34 +167,67 @@ export async function registerSocketConnection(io: SocketServerEmitter, socket: 
         targetType: 'THREAD',
         targetId: threadId,
         threadId,
-        metadata: { messageId: message.id, mentionCount: (mentions || []).length },
+        metadata: {
+          messageId: result.message.id,
+          mentionCount: result.parsedMentions.length,
+          invocationIds: result.dispatch.invocationIds,
+          requestKey: result.requestKey,
+        },
       });
 
-      const allMentions = await parseMentions(content, mentions || []);
-      if (allMentions.length > 0) {
-        dispatchAgents({
+      if (result.dispatch.skippedAgents.length > 0) {
+        await createAuditLog({
+          actorId: userId,
+          action: 'ws.message.mention.dispatch',
+          targetType: 'THREAD',
+          targetId: threadId,
           threadId,
-          senderId: userId,
-          content,
-          mentions: allMentions,
-        }).then(async (result) => {
-          if (result.skippedAgents.length > 0) {
-            await createAuditLog({
-              actorId: userId,
-              action: 'ws.message.mention.dispatch',
-              targetType: 'THREAD',
-              targetId: threadId,
-              threadId,
-              success: false,
-              metadata: { skippedAgents: result.skippedAgents },
-            });
-          }
-        }).catch((err: any) => {
-          console.error('[WS] dispatchAgents error', err);
+          success: false,
+          metadata: { skippedAgents: result.dispatch.skippedAgents },
         });
       }
     } catch (err: any) {
       console.error('[WS] message:send error', err);
+      socket.emitToClient('error', { code: 'INTERNAL_ERROR', message: err.message || 'Internal error' });
+    }
+  });
+
+  socket.onClientEvent('invocation:cancel', async ({ invocationId }) => {
+    try {
+      const invocation = await getInvocation(invocationId);
+      if (!invocation) {
+        socket.emitToClient('error', { code: 'INVOCATION_NOT_FOUND', message: 'Invocation not found' });
+        return;
+      }
+
+      const access = await assertThreadMember(invocation.threadId, userId);
+      if (!access.ok) {
+        socket.emitToClient('error', {
+          code: access.statusCode === 404 ? 'THREAD_NOT_FOUND' : 'FORBIDDEN',
+          message: access.error,
+        });
+        return;
+      }
+
+      const result = await cancelInvocation(invocationId, userId);
+      if (!result.ok) {
+        socket.emitToClient('error', {
+          code: result.statusCode === 404 ? 'INVOCATION_NOT_FOUND' : 'INTERNAL_ERROR',
+          message: result.error,
+        });
+        return;
+      }
+
+      await createAuditLog({
+        actorId: userId,
+        action: 'ws.invocation.cancel',
+        targetType: 'INVOCATION',
+        targetId: invocationId,
+        threadId: invocation.threadId,
+        metadata: { state: result.invocation?.state || null },
+      });
+    } catch (err: any) {
+      console.error('[WS] invocation:cancel error', err);
       socket.emitToClient('error', { code: 'INTERNAL_ERROR', message: err.message || 'Internal error' });
     }
   });
@@ -262,9 +253,11 @@ export async function registerSocketConnection(io: SocketServerEmitter, socket: 
       }
 
       socket.emitToRoomExceptSelf(`thread:${threadId}`, 'agent:typing', {
+        invocationId: `typing:${userId}:${threadId}`,
         agentId: userId,
         agentName: username,
         threadId,
+        active: true,
       });
       await createAuditLog({
         actorId: userId,

@@ -23,6 +23,17 @@ function waitForMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+async function waitForCondition(predicate: () => Promise<boolean> | boolean, timeoutMs = 5000, intervalMs = 50) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    if (await predicate()) {
+      return;
+    }
+    await waitForMs(intervalMs);
+  }
+  throw new Error(`Condition not met within ${timeoutMs}ms`);
+}
+
 describe('Mention Parsing', () => {
   it('should parse explicit mentions from REST message', async () => {
     const aliceToken = await registerAndLogin(`alice_mention_${Date.now()}`);
@@ -83,6 +94,7 @@ describe('Agent Mention Dispatch via WebSocket', () => {
     await aliceSocket.emitClientEvent('thread:join', { threadId });
 
     const events: any[] = [];
+    aliceSocket.onServerEvent('invocation:update', (data) => events.push({ type: 'invocation:update', data }));
     aliceSocket.onServerEvent('agent:typing', (data) => events.push({ type: 'agent:typing', data }));
     aliceSocket.onServerEvent('message:stream', (data) => events.push({ type: 'message:stream', data }));
     aliceSocket.onServerEvent('message:new', (data) => events.push({ type: 'message:new', data }));
@@ -94,15 +106,30 @@ describe('Agent Mention Dispatch via WebSocket', () => {
       content: `Hello @${agent.username}`,
     });
 
-    await waitForMs(3000);
+    await waitForCondition(() => {
+      const invocationEvents = events.filter((event) => event.type === 'invocation:update');
+      return invocationEvents.some((event) => event.data.invocation.state === 'COMPLETED');
+    }, 5000);
 
     const typingEvents = events.filter((event) => event.type === 'agent:typing');
     const streamEvents = events.filter((event) => event.type === 'message:stream');
+    const invocationEvents = events.filter((event) => event.type === 'invocation:update');
     const newMsgEvents = events.filter((event) => event.type === 'message:new' && event.data.senderId === agent.id);
 
     expect(typingEvents.length).toBeGreaterThan(0);
     expect(streamEvents.length).toBeGreaterThan(0);
+    expect(invocationEvents.length).toBeGreaterThan(0);
     expect(newMsgEvents.length).toBeGreaterThan(0);
+
+    expect(invocationEvents[0].data.invocation.threadId).toBe(threadId);
+    expect(invocationEvents[0].data.invocation.agentUserId).toBe(agent.id);
+    expect(invocationEvents.map((event) => event.data.invocation.state)).toContain('PENDING');
+    expect(invocationEvents.map((event) => event.data.invocation.state)).toContain('RUNNING');
+    expect(invocationEvents.map((event) => event.data.invocation.state)).toContain('COMPLETED');
+    expect(typingEvents.some((event) => event.data.threadId === threadId && event.data.agentId === agent.id && event.data.active === true)).toBe(true);
+    expect(typingEvents.some((event) => event.data.threadId === threadId && event.data.agentId === agent.id && event.data.active === false)).toBe(true);
+    expect(streamEvents.every((event) => event.data.threadId === threadId && event.data.agentId === agent.id)).toBe(true);
+    expect(streamEvents.every((event) => typeof event.data.invocationId === 'string' && typeof event.data.messageId === 'string')).toBe(true);
 
     await aliceSocket.disconnect();
   }, 30000);
@@ -184,6 +211,9 @@ describe('Agent Mention Dispatch via REST', () => {
       payload: { content: 'Hello there', mentions: [agentId] },
     });
     expect(res.statusCode).toBe(201);
+    const body = JSON.parse(res.payload);
+    expect(typeof body.requestKey).toBe('string');
+    expect(body.invocationIds).toHaveLength(1);
 
     await waitForMs(2000);
     const afterCount = await prisma.message.count({ where: { threadId } });

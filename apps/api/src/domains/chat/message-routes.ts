@@ -1,6 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import { prisma } from '../../prisma';
-import { parseMentions, dispatchAgents } from '../../services/agent-dispatcher';
+import { AgentInvocationOrigin } from '@agent-im/shared';
+import { cancelInvocation, getInvocation, sendUserMessage } from '../../services/agent-dispatcher';
 import { createAuditLog } from '../../services/audit-log';
 import { assertThreadMember } from '../../services/thread-access';
 
@@ -9,7 +10,7 @@ export async function messageRoutes(app: FastifyInstance) {
   app.post('/:id/messages', { preHandler: [(app as any).authenticate] }, async (request, reply) => {
     const userId = (request as any).user.userId;
     const { id: threadId } = request.params as any;
-    const { content, mentions } = request.body as any;
+    const { content, mentions, clientRequestId } = request.body as any;
 
     if (!content || typeof content !== 'string') {
       return reply.status(400).send({ error: 'Content is required' });
@@ -20,68 +21,80 @@ export async function messageRoutes(app: FastifyInstance) {
       return reply.status(access.statusCode).send({ error: access.error });
     }
 
-    const message = await prisma.message.create({
-      data: {
-        threadId,
-        senderId: userId,
-        content,
-        mentions: mentions ? JSON.stringify(mentions) : null,
-      },
-      include: {
-        sender: true,
-      },
+    const result = await sendUserMessage({
+      threadId,
+      senderId: userId,
+      content,
+      explicitMentions: mentions || [],
+      requestKey: clientRequestId || null,
+      origin: AgentInvocationOrigin.REST,
     });
 
-    // Update thread updatedAt
-    await prisma.thread.update({
-      where: { id: threadId },
-      data: { updatedAt: new Date() },
-    });
-
-    // Parse mentions and dispatch agents asynchronously (do not block response)
-    const allMentions = await parseMentions(content, mentions || []);
-    if (allMentions.length > 0) {
-      dispatchAgents({
+    if (result.dispatch.skippedAgents.length > 0) {
+      await createAuditLog({
+        actorId: userId,
+        action: 'message.mention.dispatch',
+        targetType: 'THREAD',
+        targetId: threadId,
         threadId,
-        senderId: userId,
-        content,
-        mentions: allMentions,
-      }).then(async (result) => {
-        if (result.skippedAgents.length > 0) {
-          await createAuditLog({
-            actorId: userId,
-            action: 'message.mention.dispatch',
-            targetType: 'THREAD',
-            targetId: threadId,
-            threadId,
-            success: false,
-            metadata: { skippedAgents: result.skippedAgents },
-          });
-        }
-      }).catch((err) => {
-        console.error('[REST] Agent dispatch error', err);
+        success: false,
+        metadata: { skippedAgents: result.dispatch.skippedAgents },
       });
     }
 
     return reply.status(201).send({
-      message: {
-        id: message.id,
-        threadId: message.threadId,
-        senderId: message.senderId,
-        sender: {
-          id: message.sender.id,
-          username: message.sender.username,
-          nickname: message.sender.nickname,
-          type: message.sender.type,
-          status: message.sender.status,
-          createdAt: message.sender.createdAt.toISOString(),
-        },
-        type: message.type,
-        content: message.content,
-        mentions: mentions || [],
-        createdAt: message.createdAt.toISOString(),
-      },
+      message: result.message,
+      invocationIds: result.dispatch.invocationIds,
+      requestKey: result.requestKey,
     });
+  });
+
+  app.get('/invocations/:invocationId', { preHandler: [(app as any).authenticate] }, async (request, reply) => {
+    const userId = (request as any).user.userId;
+    const { invocationId } = request.params as any;
+
+    const invocation = await getInvocation(invocationId);
+    if (!invocation) {
+      return reply.status(404).send({ error: 'Invocation not found' });
+    }
+
+    const access = await assertThreadMember(invocation.threadId, userId);
+    if (!access.ok) {
+      return reply.status(access.statusCode).send({ error: access.error });
+    }
+
+    return reply.send({ invocation });
+  });
+
+  app.post('/invocations/:invocationId/cancel', { preHandler: [(app as any).authenticate] }, async (request, reply) => {
+    const userId = (request as any).user.userId;
+    const { invocationId } = request.params as any;
+
+    const invocation = await getInvocation(invocationId);
+    if (!invocation) {
+      return reply.status(404).send({ error: 'Invocation not found' });
+    }
+
+    const access = await assertThreadMember(invocation.threadId, userId);
+    if (!access.ok) {
+      return reply.status(access.statusCode).send({ error: access.error });
+    }
+
+    const result = await cancelInvocation(invocationId, userId);
+    if (!result.ok) {
+      return reply.status(result.statusCode).send({ error: result.error });
+    }
+
+    await createAuditLog({
+      actorId: userId,
+      action: 'invocation.cancel',
+      targetType: 'INVOCATION',
+      targetId: invocationId,
+      threadId: invocation.threadId,
+      metadata: { state: result.invocation?.state },
+    });
+
+    return reply.send({ invocation: result.invocation });
   });
 
   // Get message history with cursor pagination

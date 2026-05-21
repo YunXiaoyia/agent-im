@@ -30,6 +30,21 @@ export enum MessageType {
   TOOL_RESULT = 'TOOL_RESULT',
 }
 
+export enum AgentInvocationState {
+  PENDING = 'PENDING',
+  RUNNING = 'RUNNING',
+  COMPLETED = 'COMPLETED',
+  FAILED = 'FAILED',
+  TIMED_OUT = 'TIMED_OUT',
+  CANCELED = 'CANCELED',
+}
+
+export enum AgentInvocationOrigin {
+  REST = 'REST',
+  WS = 'WS',
+  A2A = 'A2A',
+}
+
 export interface UserDTO {
   id: string;
   username: string;
@@ -87,6 +102,11 @@ export interface SkillDTO {
   createdAt: string;
 }
 
+export interface InvocationSignalLike {
+  aborted: boolean;
+  reason?: unknown;
+}
+
 export interface AgentService {
   invoke(context: ChatContext): AsyncIterable<AgentMessage>;
   getStatus(): AgentStatus;
@@ -99,6 +119,7 @@ export interface ChatContext {
   availableAgents: string[];
   depth: number;
   skills?: SkillDTO[];
+  abortSignal?: InvocationSignalLike;
 }
 
 export type AgentMessage =
@@ -110,4 +131,24 @@ export type AgentMessage =
 export interface AgentStatus {
   state: 'idle' | 'busy' | 'error';
   lastError?: string;
+}
+
+export interface AgentInvocationDTO {
+  id: string;
+  threadId: string;
+  agentUserId: string;
+  sourceMessageId: string;
+  parentInvocationId: string | null;
+  rootInvocationId: string;
+  depth: number;
+  origin: AgentInvocationOrigin;
+  state: AgentInvocationState;
+  placeholderMessageId: string | null;
+  errorMessageId: string | null;
+  triggerUserId: string | null;
+  canceledById: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
 }

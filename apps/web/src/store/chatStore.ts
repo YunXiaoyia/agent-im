@@ -56,7 +56,9 @@ interface ChatState {
   setUsers: (users: User[]) => void;
   setAgents: (agents: Agent[]) => void;
   setTypingAgents: (threadId: string, agents: { agentId: string; agentName: string }[]) => void;
+  upsertMessage: (message: Message) => void;
   clearStreamChunk: (messageId: string) => void;
+  removeMessage: (messageId: string) => void;
 }
 
 export interface Agent {
@@ -87,6 +89,17 @@ export const useChatStore = create<ChatState>((set) => ({
   setCurrentThread: (thread) => set({ currentThread: thread, messages: [] }),
   setMessages: (messages) => set({ messages }),
   addMessage: (message) => set((state) => ({ messages: [...state.messages, message] })),
+  upsertMessage: (message) =>
+    set((state) => {
+      const existingIndex = state.messages.findIndex((item) => item.id === message.id);
+      if (existingIndex === -1) {
+        return { messages: [...state.messages, message] };
+      }
+
+      const next = [...state.messages];
+      next[existingIndex] = message;
+      return { messages: next };
+    }),
   updateMessage: (messageId, content) =>
     set((state) => ({
       messages: state.messages.map((m) => (m.id === messageId ? { ...m, content } : m)),
@@ -108,4 +121,8 @@ export const useChatStore = create<ChatState>((set) => ({
       delete copy[messageId];
       return { streamChunks: copy };
     }),
+  removeMessage: (messageId) =>
+    set((state) => ({
+      messages: state.messages.filter((message) => message.id !== messageId),
+    })),
 }));

@@ -108,7 +108,8 @@ export function connectSocket() {
   socket.on('message:new', (message) => {
     const currentThread = useChatStore.getState().currentThread;
     if (currentThread && message.threadId === currentThread.id) {
-      useChatStore.getState().addMessage(message);
+      useChatStore.getState().upsertMessage(message);
+      useChatStore.getState().clearStreamChunk(message.id);
     }
   });
 
@@ -119,12 +120,17 @@ export function connectSocket() {
     }
   });
 
-  socket.on('agent:typing', ({ agentId, agentName, threadId }) => {
+  socket.on('agent:typing', ({ agentId, agentName, threadId, active }) => {
     const currentThread = useChatStore.getState().currentThread;
     if (currentThread && threadId === currentThread.id) {
       const current = useChatStore.getState().typingAgents[threadId] || [];
-      if (!current.find((a) => a.agentId === agentId)) {
+      if (active && !current.find((a) => a.agentId === agentId)) {
         useChatStore.getState().setTypingAgents(threadId, [...current, { agentId, agentName }]);
+      } else if (!active) {
+        useChatStore.getState().setTypingAgents(
+          threadId,
+          current.filter((agent) => agent.agentId !== agentId)
+        );
       }
     }
   });
@@ -139,6 +145,26 @@ export function connectSocket() {
 
   socket.on('agent:a2a', ({ fromAgentId, toAgentId, threadId, content }) => {
     console.log('[Socket] A2A handoff', { fromAgentId, toAgentId, threadId, content });
+  });
+
+  socket.on('invocation:update', ({ invocation }) => {
+    if (!invocation.placeholderMessageId) {
+      return;
+    }
+
+    if (['COMPLETED', 'FAILED', 'TIMED_OUT', 'CANCELED'].includes(invocation.state)) {
+      useChatStore.getState().clearStreamChunk(invocation.placeholderMessageId);
+      if (['FAILED', 'TIMED_OUT', 'CANCELED'].includes(invocation.state)) {
+        useChatStore.getState().removeMessage(invocation.placeholderMessageId);
+      }
+      const current = useChatStore.getState().typingAgents[invocation.threadId] || [];
+      if (current.length > 0) {
+        useChatStore.getState().setTypingAgents(
+          invocation.threadId,
+          current.filter((agent) => agent.agentId !== invocation.agentUserId)
+        );
+      }
+    }
   });
 
   socket.on('error', ({ code, message }) => {
@@ -169,9 +195,15 @@ export function leaveThread(threadId: string) {
   }
 }
 
-export function sendMessage(threadId: string, content: string, mentions?: string[]) {
+export function sendMessage(threadId: string, content: string, mentions?: string[], clientRequestId?: string) {
   if (socket) {
-    socket.emit('message:send', { threadId, content, mentions });
+    socket.emit('message:send', { threadId, content, mentions, clientRequestId });
+  }
+}
+
+export function cancelAgentInvocation(invocationId: string) {
+  if (socket) {
+    socket.emit('invocation:cancel', { invocationId });
   }
 }
 

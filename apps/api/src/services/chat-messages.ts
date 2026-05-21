@@ -1,0 +1,100 @@
+import { AgentInvocationDTO, AgentInvocationOrigin, AgentInvocationState, MessageDTO } from '@agent-im/shared';
+import { prisma } from '../prisma';
+
+export function buildMessageDto(message: {
+  id: string;
+  threadId: string;
+  senderId: string;
+  type: string;
+  content: string;
+  mentions: string | null;
+  createdAt: Date;
+  sender: {
+    id: string;
+    username: string;
+    nickname: string | null;
+    type: string;
+    status: string;
+    createdAt: Date;
+  };
+}): MessageDTO {
+  return {
+    id: message.id,
+    threadId: message.threadId,
+    senderId: message.senderId,
+    sender: {
+      id: message.sender.id,
+      username: message.sender.username,
+      nickname: message.sender.nickname,
+      type: message.sender.type as any,
+      status: message.sender.status as any,
+      createdAt: message.sender.createdAt.toISOString(),
+    },
+    type: message.type as any,
+    content: message.content,
+    mentions: message.mentions ? JSON.parse(message.mentions) : [],
+    createdAt: message.createdAt.toISOString(),
+  };
+}
+
+export function buildInvocationDto(invocation: {
+  id: string;
+  threadId: string;
+  agentUserId: string;
+  sourceMessageId: string;
+  parentInvocationId: string | null;
+  rootInvocationId: string;
+  depth: number;
+  origin: string;
+  state: string;
+  placeholderMessageId: string | null;
+  errorMessageId: string | null;
+  triggerUserId: string | null;
+  canceledById: string | null;
+  errorMessage: string | null;
+  createdAt: Date;
+  startedAt: Date | null;
+  finishedAt: Date | null;
+}): AgentInvocationDTO {
+  return {
+    id: invocation.id,
+    threadId: invocation.threadId,
+    agentUserId: invocation.agentUserId,
+    sourceMessageId: invocation.sourceMessageId,
+    parentInvocationId: invocation.parentInvocationId,
+    rootInvocationId: invocation.rootInvocationId,
+    depth: invocation.depth,
+    origin: invocation.origin as AgentInvocationOrigin,
+    state: invocation.state as AgentInvocationState,
+    placeholderMessageId: invocation.placeholderMessageId,
+    errorMessageId: invocation.errorMessageId,
+    triggerUserId: invocation.triggerUserId,
+    canceledById: invocation.canceledById,
+    errorMessage: invocation.errorMessage,
+    createdAt: invocation.createdAt.toISOString(),
+    startedAt: invocation.startedAt?.toISOString() ?? null,
+    finishedAt: invocation.finishedAt?.toISOString() ?? null,
+  };
+}
+
+export async function createSystemMessage(threadId: string, content: string) {
+  const systemUser = await prisma.user.findFirst({ where: { type: 'SYSTEM' } });
+  if (!systemUser) {
+    throw new Error('No SYSTEM user found');
+  }
+
+  const message = await prisma.message.create({
+    data: {
+      threadId,
+      senderId: systemUser.id,
+      content,
+      type: 'SYSTEM',
+    },
+    include: { sender: true },
+  });
+
+  return {
+    message,
+    dto: buildMessageDto(message),
+  };
+}

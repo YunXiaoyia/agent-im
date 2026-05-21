@@ -35,10 +35,17 @@ export class MockAgentService implements AgentService {
     this.status = { state: 'busy' };
 
     try {
+      if (context.abortSignal?.aborted) {
+        return;
+      }
+
       // If the agent has skills and the message asks for a specific skill, yield tool_use
       const toolUse = this.detectToolUse(context);
       if (toolUse && toolUse.type === 'tool_use') {
         yield toolUse;
+        if (context.abortSignal?.aborted) {
+          return;
+        }
         // Execute the skill and yield result as text
         const result = await skillRegistry.execute(toolUse.toolName, {
           agentId: this.options.agentId,
@@ -57,17 +64,22 @@ export class MockAgentService implements AgentService {
         const chunks = this.splitIntoChunks(response);
         for (const chunk of chunks) {
           await this.delay(this.options.chunkDelayMs || 50);
+          if (context.abortSignal?.aborted) {
+            return;
+          }
           yield { type: 'text', content: chunk };
         }
       }
 
       // PM role can trigger A2A handoff when depth allows and other agents are available
       const a2aMsg = this.pickA2AHandoff(context);
-      if (a2aMsg) {
+      if (a2aMsg && !context.abortSignal?.aborted) {
         yield a2aMsg;
       }
 
-      yield { type: 'done' };
+      if (!context.abortSignal?.aborted) {
+        yield { type: 'done' };
+      }
     } catch (err: any) {
       this.status = { state: 'error', lastError: err.message };
       yield { type: 'done' };

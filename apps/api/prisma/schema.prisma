@@ -18,11 +18,14 @@ model User {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  agentConfig   AgentConfig?
-  memberships   ThreadMember[]
-  sentMessages  Message[]
-  agentSkills   AgentSkill[]
-  auditLogs     AuditLog[]
+  agentConfig          AgentConfig?
+  memberships          ThreadMember[]
+  sentMessages         Message[]
+  agentSkills          AgentSkill[]
+  auditLogs            AuditLog[]
+  ownedInvocations     AgentInvocation[] @relation("AgentInvocationAgentUser")
+  triggeredInvocations AgentInvocation[] @relation("AgentInvocationTriggerUser")
+  canceledInvocations  AgentInvocation[] @relation("AgentInvocationCanceledByUser")
 
   @@map("users")
 }
@@ -50,8 +53,9 @@ model Thread {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  members  ThreadMember[]
-  messages Message[]
+  members     ThreadMember[]
+  messages    Message[]
+  invocations AgentInvocation[]
 
   @@map("threads")
 }
@@ -76,12 +80,54 @@ model Message {
   type      String   @default("TEXT")
   content   String
   mentions  String?  // JSON array of user ids
+  requestKey String?
   createdAt DateTime @default(now())
 
-  thread Thread @relation(fields: [threadId], references: [id], onDelete: Cascade)
-  sender User   @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  thread            Thread             @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  sender            User               @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  sourceInvocations AgentInvocation[]  @relation("SourceMessageInvocation")
+  outputInvocations AgentInvocation[]  @relation("OutputMessageInvocation")
+  errorInvocations  AgentInvocation[]  @relation("ErrorMessageInvocation")
 
+  @@unique([threadId, senderId, requestKey])
   @@map("messages")
+}
+
+model AgentInvocation {
+  id                   String   @id @default(uuid())
+  threadId             String
+  agentUserId          String
+  sourceMessageId      String
+  parentInvocationId   String?
+  rootInvocationId     String
+  depth                Int      @default(0)
+  origin               String
+  state                String   @default("PENDING")
+  placeholderMessageId String?
+  errorMessageId       String?
+  triggerUserId        String?
+  canceledById         String?
+  idempotencyKey       String   @unique
+  errorMessage         String?
+  createdAt            DateTime @default(now())
+  startedAt            DateTime?
+  finishedAt           DateTime?
+
+  thread             Thread            @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  agentUser          User              @relation("AgentInvocationAgentUser", fields: [agentUserId], references: [id], onDelete: Cascade)
+  sourceMessage      Message           @relation("SourceMessageInvocation", fields: [sourceMessageId], references: [id], onDelete: Cascade)
+  placeholderMessage Message?          @relation("OutputMessageInvocation", fields: [placeholderMessageId], references: [id], onDelete: SetNull)
+  errorMessageRef    Message?          @relation("ErrorMessageInvocation", fields: [errorMessageId], references: [id], onDelete: SetNull)
+  triggerUser        User?             @relation("AgentInvocationTriggerUser", fields: [triggerUserId], references: [id], onDelete: SetNull)
+  canceledBy         User?             @relation("AgentInvocationCanceledByUser", fields: [canceledById], references: [id], onDelete: SetNull)
+  parentInvocation   AgentInvocation?  @relation("AgentInvocationHierarchy", fields: [parentInvocationId], references: [id], onDelete: SetNull)
+  childInvocations   AgentInvocation[] @relation("AgentInvocationHierarchy")
+
+  @@index([threadId, createdAt])
+  @@index([agentUserId, state, createdAt])
+  @@index([sourceMessageId])
+  @@index([parentInvocationId])
+  @@map("agent_invocations")
 }
 
 model Skill {
