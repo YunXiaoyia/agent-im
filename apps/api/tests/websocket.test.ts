@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { app } from '../src/index';
 import { createMemorySocketServer, MemorySocket } from './helpers/socketHarness';
 
@@ -72,14 +72,27 @@ describe('WebSocket', () => {
     }
   });
 
+  afterEach(async () => {
+    while (sockets.length > 0) {
+      const socket = sockets.pop();
+      if (socket) {
+        await socket.disconnect();
+      }
+    }
+  });
+
   it('should connect with valid token', async () => {
     const aliceSocket = await createSocket(aliceToken);
     const bobSocket = await createSocket(bobToken);
 
     const aliceStatus = await aliceSocket.onceServerEvent<any>('user:status');
     const bobStatus = await bobSocket.onceServerEvent<any>('user:status');
+    const alicePresence = await aliceSocket.onceServerEvent<any>('presence:sync');
+    const bobPresence = await bobSocket.onceServerEvent<any>('presence:sync');
     expect(aliceStatus.status).toBe('ONLINE');
     expect(bobStatus.status).toBe('ONLINE');
+    expect(alicePresence.onlineUserIds).toContain(aliceId);
+    expect(bobPresence.onlineUserIds).toContain(bobId);
   });
 
   it('should update user status to ONLINE on connect and broadcast', async () => {
@@ -105,6 +118,44 @@ describe('WebSocket', () => {
     const offlineStatus = await offlinePromise;
     expect(offlineStatus.userId).toBe(aliceId);
     expect(offlineStatus.status).toBe('OFFLINE');
+  });
+
+  it('should only broadcast OFFLINE after the last connection disconnects', async () => {
+    const observerSocket = await createSocket(bobToken);
+    observerSocket.removeAllServerListeners('user:status');
+    const statusEvents: any[] = [];
+    observerSocket.onServerEvent('user:status', (payload) => {
+      statusEvents.push(payload);
+    });
+
+    const firstSocket = await createSocket(aliceToken);
+    await waitForMs(20);
+    const onlineStatus = statusEvents.shift();
+    expect(onlineStatus.userId).toBe(aliceId);
+    expect(onlineStatus.status).toBe('ONLINE');
+
+    const secondSocket = await createSocket(aliceToken);
+    await waitForMs(150);
+    expect(statusEvents).toHaveLength(0);
+
+    await firstSocket.disconnect();
+    await waitForMs(150);
+    expect(statusEvents).toHaveLength(0);
+
+    await secondSocket.disconnect();
+    await waitForMs(20);
+    const finalOffline = statusEvents.shift();
+    expect(finalOffline.userId).toBe(aliceId);
+    expect(finalOffline.status).toBe('OFFLINE');
+  });
+
+  it('should sync current presence snapshot for reconnecting clients', async () => {
+    const aliceSocket = await createSocket(aliceToken);
+    await aliceSocket.onceServerEvent('presence:sync');
+
+    const bobSocket = await createSocket(bobToken);
+    const bobPresence = await bobSocket.onceServerEvent<any>('presence:sync');
+    expect(bobPresence.onlineUserIds).toEqual(expect.arrayContaining([aliceId, bobId]));
   });
 
   it('should join thread and receive message:new', async () => {

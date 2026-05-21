@@ -3,6 +3,7 @@ export interface ServerToClientEvents {
   'message:stream': (payload: { messageId: string; threadId: string; agentId: string; chunk: string }) => void;
   'agent:typing': (payload: { agentId: string; agentName: string; threadId: string }) => void;
   'user:status': (payload: { userId: string; status: import('./types').UserStatus }) => void;
+  'presence:sync': (payload: { onlineUserIds: string[] }) => void;
   'agent:a2a': (payload: { fromAgentId: string; toAgentId: string; threadId: string; content: string }) => void;
   'error': (payload: { code: string; message: string }) => void;
 }

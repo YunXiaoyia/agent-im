@@ -11,6 +11,7 @@ import { createSocketServer } from './websocket';
 import { registerDefaultAgents } from './services/agent-init';
 import { getConfig } from './config';
 import { authenticateRequest, requireAdmin } from './services/auth';
+import { initializePresenceState } from './services/presence';
 
 const config = getConfig();
 const app = fastify({ logger: true });
@@ -22,6 +23,7 @@ app.register(cors, {
 app.register(jwt, { secret: config.jwtSecret });
 
 app.addHook('onReady', async () => {
+  await initializePresenceState();
   await registerDefaultAgents();
 });
 

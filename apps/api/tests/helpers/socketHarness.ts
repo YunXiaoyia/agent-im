@@ -54,14 +54,18 @@ class MemorySocketServer implements SocketServerEmitter {
 }
 
 export class MemorySocket implements SocketConnectionAdapter {
+  private static nextId = 1;
+
+  public readonly id: string;
   public data = {} as any;
   private clientHandlers = new Map<string, EventHandler[]>();
   private serverEventQueue = new Map<string, unknown[]>();
   private serverHandlers = new Map<string, EventHandler[]>();
-  private disconnectHandlers: Array<() => void | Promise<void>> = [];
+  private disconnectHandlers: Array<(reason?: string) => void | Promise<void>> = [];
   private connected = false;
 
   constructor(private readonly server: MemorySocketServer, token?: string) {
+    this.id = `memory-socket-${MemorySocket.nextId++}`;
     const decoded = verifySocketToken(token);
     this.data.userId = decoded.userId;
     this.data.username = decoded.username;
@@ -96,7 +100,7 @@ export class MemorySocket implements SocketConnectionAdapter {
     this.clientHandlers.set(event, existing);
   }
 
-  onDisconnect(handler: () => void | Promise<void>): void {
+  onDisconnect(handler: (reason?: string) => void | Promise<void>): void {
     this.disconnectHandlers.push(handler);
   }
 
@@ -158,14 +162,14 @@ export class MemorySocket implements SocketConnectionAdapter {
     this.serverEventQueue.set(event, queue);
   }
 
-  async disconnect(): Promise<void> {
+  async disconnect(reason = 'client disconnect'): Promise<void> {
     if (!this.connected) {
       return;
     }
 
     this.connected = false;
     for (const handler of this.disconnectHandlers) {
-      await handler();
+      await handler(reason);
     }
     this.server.unregisterSocket(this);
   }

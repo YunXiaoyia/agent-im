@@ -11,49 +11,70 @@ async function registerAndLogin(username: string) {
 describe('WebSocket Offline', () => {
   let aliceToken: string;
   let bobToken: string;
+  let aliceId: string;
   const socketServer = createMemorySocketServer();
+
+  function waitForMs(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
 
   beforeAll(async () => {
     const ts = Date.now();
     aliceToken = await registerAndLogin(`alice_off_${ts}`);
     bobToken = await registerAndLogin(`bob_off_${ts}`);
+    const aliceMe = await app.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: { authorization: `Bearer ${aliceToken}` },
+    });
+    aliceId = JSON.parse(aliceMe.payload).user.id;
   });
 
-  it('should broadcast ONLINE then OFFLINE', async () => {
+  it('should keep a user online until the final socket disconnects', async () => {
     const observer = new MemorySocket(socketServer, bobToken);
     await observer.start();
-    observer.removeAllServerListeners('user:status');
+    await observer.onceServerEvent('presence:sync');
 
-    const tmp = new MemorySocket(socketServer, aliceToken);
-    const onlinePromise = observer.onceServerEvent<any>('user:status');
-    await tmp.start();
-    const online = await onlinePromise;
+    observer.removeAllServerListeners('user:status');
+    const statusEvents: any[] = [];
+    observer.onServerEvent('user:status', (payload) => {
+      statusEvents.push(payload);
+    });
+    const firstSocket = new MemorySocket(socketServer, aliceToken);
+    await firstSocket.start();
+    await waitForMs(20);
+    const online = statusEvents.shift();
+    expect(online.userId).toBe(aliceId);
     expect(online.status).toBe('ONLINE');
 
-    const offlinePromise = observer.onceServerEvent<any>('user:status');
-    await tmp.disconnect();
-    const offline = await offlinePromise;
+    const secondSocket = new MemorySocket(socketServer, aliceToken);
+    await secondSocket.start();
+    await secondSocket.onceServerEvent('presence:sync');
+
+    await firstSocket.disconnect();
+    await waitForMs(150);
+    expect(statusEvents).toHaveLength(0);
+
+    await secondSocket.disconnect();
+    await waitForMs(20);
+    const offline = statusEvents.shift();
+    expect(offline.userId).toBe(aliceId);
     expect(offline.status).toBe('OFFLINE');
 
     await observer.disconnect();
   });
 
-  it('should broadcast ONLINE then OFFLINE again', async () => {
+  it('should recover accurate presence after reconnect', async () => {
+    const aliceSocket = new MemorySocket(socketServer, aliceToken);
+    await aliceSocket.start();
+    await aliceSocket.onceServerEvent('presence:sync');
+
     const observer = new MemorySocket(socketServer, bobToken);
     await observer.start();
-    observer.removeAllServerListeners('user:status');
+    const snapshot = await observer.onceServerEvent<any>('presence:sync');
+    expect(snapshot.onlineUserIds).toContain(aliceId);
 
-    const tmp = new MemorySocket(socketServer, aliceToken);
-    const onlinePromise = observer.onceServerEvent<any>('user:status');
-    await tmp.start();
-    const online = await onlinePromise;
-    expect(online.status).toBe('ONLINE');
-
-    const offlinePromise = observer.onceServerEvent<any>('user:status');
-    await tmp.disconnect();
-    const offline = await offlinePromise;
-    expect(offline.status).toBe('OFFLINE');
-
+    await aliceSocket.disconnect();
     await observer.disconnect();
   });
 });

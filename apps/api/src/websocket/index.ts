@@ -7,6 +7,7 @@ import { getConfig } from '../config';
 import { prisma } from '../prisma';
 import { createAuditLog } from '../services/audit-log';
 import { parseMentions, dispatchAgents } from '../services/agent-dispatcher';
+import { registerPresenceConnection, unregisterPresenceConnection } from '../services/presence';
 import { assertThreadMember } from '../services/thread-access';
 
 type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>;
@@ -19,13 +20,14 @@ export interface SocketServerEmitter {
 }
 
 export interface SocketConnectionAdapter {
+  id: string;
   data: SocketData;
   join(room: string): void | Promise<void>;
   leave(room: string): void | Promise<void>;
   emitToClient(event: string, payload: unknown): void;
   emitToRoomExceptSelf(room: string, event: string, payload: unknown): void;
   onClientEvent(event: string, handler: (payload: any) => void | Promise<void>): void;
-  onDisconnect(handler: () => void | Promise<void>): void;
+  onDisconnect(handler: (reason?: string) => void | Promise<void>): void;
 }
 
 const config = getConfig();
@@ -48,15 +50,6 @@ export function verifySocketToken(token?: string): { userId: string; username: s
   }
 
   return jwt.verify(token, JWT_SECRET) as { userId: string; username: string; type: string };
-}
-
-async function updateUserStatus(io: SocketServerEmitter, userId: string, status: UserStatus): Promise<void> {
-  await prisma.user.update({
-    where: { id: userId },
-    data: { status },
-  });
-
-  io.emit('user:status', { userId, status });
 }
 
 function buildMessageDto(message: {
@@ -96,11 +89,14 @@ function buildMessageDto(message: {
 }
 
 export async function registerSocketConnection(io: SocketServerEmitter, socket: SocketConnectionAdapter): Promise<void> {
+  const connectionId = socket.id;
   const userId = socket.data.userId;
   const username = socket.data.username;
+  let cleanedUp = false;
 
-  await updateUserStatus(io, userId, UserStatus.ONLINE);
   await socket.join(`user:${userId}`);
+  const presenceSnapshot = await registerPresenceConnection(io, userId, connectionId);
+  socket.emitToClient('presence:sync', presenceSnapshot);
 
   socket.onClientEvent('thread:join', async ({ threadId }) => {
     try {
@@ -283,13 +279,19 @@ export async function registerSocketConnection(io: SocketServerEmitter, socket: 
     }
   });
 
-  socket.onDisconnect(async () => {
-    await updateUserStatus(io, userId, UserStatus.OFFLINE);
+  socket.onDisconnect(async (reason) => {
+    if (cleanedUp) {
+      return;
+    }
+
+    cleanedUp = true;
+    await unregisterPresenceConnection(io, userId, connectionId);
   });
 }
 
 function adaptSocket(socket: TypedSocket): SocketConnectionAdapter {
   return {
+    id: socket.id,
     data: socket.data,
     join(room: string) {
       socket.join(room);
@@ -306,7 +308,7 @@ function adaptSocket(socket: TypedSocket): SocketConnectionAdapter {
     onClientEvent(event: string, handler: (payload: any) => void | Promise<void>) {
       socket.on(event as any, handler as any);
     },
-    onDisconnect(handler: () => void | Promise<void>) {
+    onDisconnect(handler: (reason?: string) => void | Promise<void>) {
       socket.on('disconnect', handler as any);
     },
   };
