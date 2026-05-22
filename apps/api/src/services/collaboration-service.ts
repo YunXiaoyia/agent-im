@@ -9,6 +9,7 @@ import {
   CollaborationRunState,
   CollaborationTaskPriority,
   CollaborationTriggerType,
+  type ThreadDTO,
   type CollaborationRunDTO,
   type CollaborationTriggerType as CollaborationTriggerTypeType,
   type AgentHandoffDigest,
@@ -72,6 +73,7 @@ type ParticipantWithUser = {
 type CollaborationRow = {
   id: string;
   threadId: string;
+  workroomThreadId: string | null;
   initiatorId: string;
   callbackToId: string;
   question: string;
@@ -91,6 +93,7 @@ type CollaborationRow = {
   startedAt: Date | null;
   finishedAt: Date | null;
   canceledAt: Date | null;
+  workroomThread: ThreadDTO | null;
   participants: ParticipantWithUser[];
   conflicts: Array<{
     id: string;
@@ -214,6 +217,58 @@ function parseJsonObject<T>(value: string | null | undefined): T | null {
   }
 }
 
+function serializeThread(thread: {
+  id: string;
+  type: string;
+  name: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+  members: Array<{
+    id: string;
+    threadId: string;
+    userId: string;
+    joinedAt: Date;
+    user: {
+      id: string;
+      username: string;
+      nickname: string | null;
+      type: string;
+      status: string;
+      createdAt: Date;
+    };
+  }>;
+}): ThreadDTO {
+  return {
+    id: thread.id,
+    type: thread.type as any,
+    name: thread.name,
+    parentThreadId: null,
+    collaborationId: null,
+    createdAt: thread.createdAt.toISOString(),
+    updatedAt: thread.updatedAt.toISOString(),
+    members: thread.members.map((member) => ({
+      id: member.id,
+      threadId: member.threadId,
+      userId: member.userId,
+      user: {
+        id: member.user.id,
+        username: member.user.username,
+        nickname: member.user.nickname,
+        type: member.user.type as any,
+        status: member.user.status as any,
+        createdAt: member.user.createdAt.toISOString(),
+      },
+      joinedAt: member.joinedAt.toISOString(),
+    })),
+  };
+}
+
+async function emitSystemMessage(threadId: string, content: string) {
+  const { dto, message } = await createSystemMessage(threadId, content);
+  getSocketServer()?.to(`thread:${threadId}`).emit('message:new', dto);
+  return { dto, message };
+}
+
 function summarizeText(content: string, maxLength = 320): string {
   const normalized = content.replace(/\s+/g, ' ').trim();
   if (normalized.length <= maxLength) {
@@ -332,9 +387,47 @@ function buildPlan(question: string, tasks: PlannedCollaborationTask[]): string 
   ].join('\n');
 }
 
+async function createWorkroomThread(input: {
+  runId: string;
+  parentThreadId: string;
+  initiatorId: string;
+  callbackToId: string;
+  targets: string[];
+  question: string;
+}) {
+  const parentThread = await prisma.thread.findUnique({
+    where: { id: input.parentThreadId },
+    include: { members: true },
+  });
+  if (!parentThread) {
+    throw createCollaborationError('Thread not found', 404, 'THREAD_NOT_FOUND');
+  }
+
+  const parentMemberIds = new Set(parentThread.members.map((member) => member.userId));
+  const workroomMemberIds = Array.from(
+    new Set([input.initiatorId, input.callbackToId, ...input.targets].filter((userId) => parentMemberIds.has(userId)))
+  );
+  const title = summarizeText(input.question, 52);
+  return prisma.thread.create({
+    data: {
+      type: 'WORKROOM',
+      name: `工作室 · ${title}`,
+      members: {
+        create: workroomMemberIds.map((userId) => ({ userId })),
+      },
+    },
+    include: {
+      members: {
+        include: { user: true },
+      },
+    },
+  });
+}
+
 async function buildBaseHandoffDigest(input: {
   runId: string;
   threadId: string;
+  parentThreadId?: string;
   question: string;
   context?: string | null;
   plan: string;
@@ -353,7 +446,7 @@ async function buildBaseHandoffDigest(input: {
   };
   const previousAgentMessages = await prisma.message.findMany({
     where: {
-      threadId: input.threadId,
+      threadId: input.parentThreadId || input.threadId,
       sender: { type: 'AGENT' },
     },
     include: { sender: true },
@@ -371,7 +464,7 @@ async function buildBaseHandoffDigest(input: {
       av.sourceMessageId
     FROM artifacts a
     JOIN artifact_versions av ON av.artifactId = a.id
-    WHERE a.threadId = ${input.threadId}
+    WHERE a.threadId = ${input.parentThreadId || input.threadId}
       AND av.version = (
         SELECT MAX(inner_av.version)
         FROM artifact_versions inner_av
@@ -535,6 +628,8 @@ function toDto(run: CollaborationRow): CollaborationRunDTO {
   return {
     id: run.id,
     threadId: run.threadId,
+    workroomThreadId: run.workroomThreadId,
+    workroomThread: run.workroomThread,
     initiatorId: run.initiatorId,
     callbackToId: run.callbackToId,
     question: run.question,
@@ -627,7 +722,23 @@ async function loadCollaboration(collaborationId: string): Promise<Collaboration
   }
 
   const conflicts = await listCollaborationConflictsByRunId(collaborationId);
-  return { ...run, participants: participantsWithUsers, conflicts };
+  const workroomThread = run.workroomThreadId
+    ? await prisma.thread.findUnique({
+        where: { id: run.workroomThreadId },
+        include: { members: { include: { user: true } } },
+      })
+    : null;
+  const dto = {
+    ...run,
+    workroomThread: workroomThread ? serializeThread(workroomThread) : null,
+    participants: participantsWithUsers,
+    conflicts,
+  };
+  if (dto.workroomThread) {
+    dto.workroomThread.parentThreadId = run.threadId;
+    dto.workroomThread.collaborationId = run.id;
+  }
+  return dto;
 }
 
 async function persistParticipantState(participantId: string, state: CollaborationParticipantState, errorMessage?: string | null) {
@@ -746,6 +857,16 @@ async function detectConflicts(run: CollaborationRow): Promise<number> {
       createdAt: new Date(),
       resolvedAt: null,
     });
+    if (run.workroomThreadId) {
+      await emitSystemMessage(
+        run.workroomThreadId,
+        [
+          `冲突记录：${type}:${subjectKey}`,
+          `参与子任务：${Array.from(participantIds).join(', ')}`,
+          `详情：Multiple agents produced conflicting ${type.toLowerCase()} result for ${subjectKey}`,
+        ].join('\n')
+      );
+    }
     createdCount += 1;
   }
 
@@ -879,9 +1000,29 @@ async function settleCollaboration(collaborationId: string): Promise<Collaborati
     updated.conflicts.length > 0
       ? `; conflicts: ${updated.conflicts.map((conflict) => `${conflict.type}:${conflict.subjectKey}`).join(', ')}`
       : '';
-  await createSystemMessage(updated.threadId, `Collaboration ${nextState}: ${summary}${resultSummary}${conflictSummary}`);
+  await emitSystemMessage(updated.threadId, `Collaboration ${nextState}: ${summary}${resultSummary}${conflictSummary}`);
+  if (updated.workroomThreadId) {
+    await emitSystemMessage(updated.workroomThreadId, `工作室结论已回流主线程：Collaboration ${nextState}: ${summary}${resultSummary}${conflictSummary}`);
+  }
 
   return toDto(updated);
+}
+
+async function emitParticipantCompletionLog(run: CollaborationRow, participant: ParticipantWithUser, state: CollaborationParticipantState) {
+  if (!run.workroomThreadId) {
+    return;
+  }
+
+  const agentName = participant.targetUser.nickname || participant.targetUser.username;
+  const digest = parseJsonObject<AgentResultDigest>(participant.resultDigest) || participant.invocation?.resultDigest || null;
+  const lines = [
+    `子任务状态：${participant.taskTitle || agentName} -> ${state}`,
+    `Agent：${agentName}`,
+    participant.errorMessage ? `错误：${participant.errorMessage}` : null,
+    digest?.summary ? `结论：${summarizeText(digest.summary, 260)}` : null,
+    digest?.openQuestions?.length ? `未决问题：${digest.openQuestions.join('；')}` : null,
+  ].filter(Boolean);
+  await emitSystemMessage(run.workroomThreadId, lines.join('\n'));
 }
 
 async function cancelOutstandingInvocations(runId: string, canceledById: string) {
@@ -962,6 +1103,11 @@ async function finishFromInvocation(invocationId: string): Promise<void> {
   await persistParticipantState(participant.id, nextState, invocation.errorMessage);
   if (resultDigest) {
     await updateCollaborationParticipant(participant.id, { resultDigest: JSON.stringify(resultDigest) });
+  }
+  const latestRunForLog = await loadCollaboration(invocation.collaborationId);
+  const latestParticipantForLog = latestRunForLog?.participants.find((item) => item.id === participant.id);
+  if (latestRunForLog && latestParticipantForLog) {
+    await emitParticipantCompletionLog(latestRunForLog, latestParticipantForLog, nextState);
   }
   const refreshedInvocation = resultDigest ? await getInvocation(invocationId) : invocation;
   const updated = await settleCollaboration(refreshedInvocation?.collaborationId || invocation.collaborationId);
@@ -1054,12 +1200,29 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
     return { collaboration: toDto(loaded), created: false };
   }
 
-  const anchorMessage = await createSystemMessage(input.threadId, `Collaboration request: ${input.question}`);
-
   const runId = randomUUID();
+  const workroomThread = await createWorkroomThread({
+    runId,
+    parentThreadId: input.threadId,
+    initiatorId: input.initiatorId,
+    callbackToId: input.callbackTo,
+    targets,
+    question: input.question,
+  });
+  const anchorMessage = await emitSystemMessage(
+    workroomThread.id,
+    [
+      `工作室启动：${input.question}`,
+      `主线程：${input.threadId}`,
+      `run：${runId}`,
+      `成员：${workroomThread.members.map((member) => member.user.nickname || member.user.username).join('、')}`,
+    ].join('\n')
+  );
+  await emitSystemMessage(input.threadId, `PM 工作室已创建：${workroomThread.name || workroomThread.id}\nrun：${runId}\n请从工作记录入口查看任务分派、讨论、失败、冲突和结论。`);
   const baseHandoffDigest = await buildBaseHandoffDigest({
     runId,
-    threadId: input.threadId,
+    threadId: workroomThread.id,
+    parentThreadId: input.threadId,
     question: input.question,
     context: input.context || null,
     plan,
@@ -1070,6 +1233,7 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
   await insertCollaborationRun({
     id: runId,
     threadId: input.threadId,
+    workroomThreadId: workroomThread.id,
     initiatorId: input.initiatorId,
     callbackToId: input.callbackTo,
     question: input.question,
@@ -1114,7 +1278,7 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
     });
 
     const invocation = await createInvocationRecord({
-      threadId: input.threadId,
+      threadId: workroomThread.id,
       agentUserId: targetUserId,
       sourceMessageId: anchorMessage.message.id,
       collaborationId: runId,
@@ -1140,6 +1304,18 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
     await updateInvocationRow(invocation.invocation.id, {
       handoffDigest: JSON.stringify(participantHandoffDigest),
     });
+
+    await emitSystemMessage(
+      workroomThread.id,
+      [
+        `任务分派：${task.taskTitle}`,
+        `Agent：${targetById.get(targetUserId)?.nickname || targetById.get(targetUserId)?.username || targetUserId}`,
+        `角色：${task.role || 'AGENT'}；优先级：${task.priority}`,
+        task.dependsOn.length > 0 ? `依赖：${task.dependsOn.join(', ')}` : '依赖：无',
+        `任务说明：${task.taskPrompt}`,
+        `invocation：${invocation.invocation.id}`,
+      ].join('\n')
+    );
   }
 
   await startReadyParticipants(runId);
@@ -1253,6 +1429,10 @@ export async function cancelCollaborationRun(collaborationId: string, canceledBy
     finishedAt: new Date(),
     errorMessage: 'Collaboration canceled',
   });
+
+  if (collaboration.workroomThreadId) {
+    await emitSystemMessage(collaboration.workroomThreadId, `工作室已取消：run ${collaboration.id}`);
+  }
 
   await cancelOutstandingInvocations(collaborationId, canceledById);
 

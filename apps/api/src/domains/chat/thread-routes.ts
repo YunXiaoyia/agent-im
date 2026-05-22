@@ -1,4 +1,5 @@
 import { FastifyInstance } from 'fastify';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../../prisma';
 import { createAuditLog } from '../../services/audit-log';
 import { assertThreadMember } from '../../services/thread-access';
@@ -9,6 +10,8 @@ function serializeThread(thread: {
   name: string | null;
   createdAt: Date;
   updatedAt: Date;
+  parentThreadId?: string | null;
+  collaborationId?: string | null;
   members: Array<{
     id: string;
     threadId: string;
@@ -28,6 +31,8 @@ function serializeThread(thread: {
     id: thread.id,
     type: thread.type,
     name: thread.name,
+    parentThreadId: thread.parentThreadId ?? null,
+    collaborationId: thread.collaborationId ?? null,
     createdAt: thread.createdAt.toISOString(),
     updatedAt: thread.updatedAt.toISOString(),
     members: thread.members.map((m) => ({
@@ -47,14 +52,41 @@ function serializeThread(thread: {
   };
 }
 
+async function getWorkroomLinks(threadIds: string[]) {
+  if (threadIds.length === 0) {
+    return new Map<string, { parentThreadId: string; collaborationId: string }>();
+  }
+
+  const rows = await prisma.$queryRaw<Array<{ id: string; threadId: string; workroomThreadId: string }>>(
+    Prisma.sql`
+      SELECT id, threadId, workroomThreadId
+      FROM collaboration_runs
+      WHERE workroomThreadId IN (${Prisma.join(threadIds)})
+    `
+  );
+  return new Map(
+    rows.map((row) => [
+      row.workroomThreadId,
+      {
+        parentThreadId: row.threadId,
+        collaborationId: row.id,
+      },
+    ])
+  );
+}
+
 export async function threadRoutes(app: FastifyInstance) {
   // Create thread
   app.post('/', { preHandler: [(app as any).authenticate] }, async (request, reply) => {
     const userId = (request as any).user.userId;
     const { type, name, memberIds, defaultPmId } = request.body as any;
 
-    if (!type || !['DIRECT', 'GROUP'].includes(type)) {
+    if (!type || !['DIRECT', 'GROUP', 'WORKROOM'].includes(type)) {
       return reply.status(400).send({ error: 'Invalid thread type' });
+    }
+
+    if (type === 'WORKROOM') {
+      return reply.status(400).send({ error: 'Workroom threads are created by collaboration runs' });
     }
 
     const requestedMemberIds = Array.isArray(memberIds) ? memberIds : [];
@@ -139,12 +171,17 @@ export async function threadRoutes(app: FastifyInstance) {
       },
       orderBy: { updatedAt: 'desc' },
     });
+    const workroomLinks = await getWorkroomLinks(threads.map((thread) => thread.id));
 
     return reply.send({
-      threads: threads.map((t) => ({
+      threads: threads.map((t) => {
+        const workroomLink = workroomLinks.get(t.id);
+        return {
         id: t.id,
         type: t.type,
         name: t.name,
+        parentThreadId: workroomLink?.parentThreadId ?? null,
+        collaborationId: workroomLink?.collaborationId ?? null,
         createdAt: t.createdAt.toISOString(),
         updatedAt: t.updatedAt.toISOString(),
         members: t.members.map((m) => ({
@@ -166,9 +203,10 @@ export async function threadRoutes(app: FastifyInstance) {
               id: t.messages[0].id,
               content: t.messages[0].content,
               createdAt: t.messages[0].createdAt.toISOString(),
-            }
+          }
           : null,
-      })),
+        };
+      }),
     });
   });
 
@@ -183,8 +221,13 @@ export async function threadRoutes(app: FastifyInstance) {
     }
     const thread = access.thread;
 
+    const workroomLink = (await getWorkroomLinks([thread.id])).get(thread.id);
     return reply.send({
-      thread: serializeThread(thread),
+      thread: serializeThread({
+        ...thread,
+        parentThreadId: workroomLink?.parentThreadId ?? null,
+        collaborationId: workroomLink?.collaborationId ?? null,
+      }),
     });
   });
 

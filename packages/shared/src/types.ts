@@ -13,6 +13,7 @@ export enum UserStatus {
 export enum ThreadType {
   DIRECT = 'DIRECT',
   GROUP = 'GROUP',
+  WORKROOM = 'WORKROOM',
 }
 
 export enum AgentRole {
@@ -130,6 +131,8 @@ export interface ThreadDTO {
   id: string;
   type: ThreadType;
   name: string | null;
+  parentThreadId?: string | null;
+  collaborationId?: string | null;
   createdAt: string;
   updatedAt: string;
   members: ThreadMemberDTO[];
@@ -428,6 +431,8 @@ export interface CollaborationConflictDTO {
 export interface CollaborationRunDTO {
   id: string;
   threadId: string;
+  workroomThreadId: string | null;
+  workroomThread: ThreadDTO | null;
   initiatorId: string;
   callbackToId: string;
   question: string;

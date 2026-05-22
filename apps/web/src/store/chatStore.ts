@@ -7,6 +7,8 @@ export interface Thread {
   createdAt: string;
   updatedAt: string;
   members: ThreadMember[];
+  parentThreadId?: string | null;
+  collaborationId?: string | null;
 }
 
 export interface ThreadMember {
@@ -53,11 +55,27 @@ export interface CollaborationParticipant {
   startedAt: string | null;
   finishedAt: string | null;
   targetUser: User;
+  invocation?: {
+    id: string;
+    threadId: string;
+    agentUserId: string;
+    sourceMessageId: string;
+    providerSessionId: string | null;
+    collaborationId: string | null;
+    state: string;
+    placeholderMessageId: string | null;
+    errorMessage: string | null;
+    createdAt: string;
+    startedAt: string | null;
+    finishedAt: string | null;
+  } | null;
 }
 
 export interface CollaborationRun {
   id: string;
   threadId: string;
+  workroomThreadId: string | null;
+  workroomThread: Thread | null;
   initiatorId: string;
   callbackToId: string;
   question: string;
@@ -138,7 +156,9 @@ interface ChatState {
   typingAgents: Record<string, { agentId: string; agentName: string }[]>;
   streamChunks: Record<string, string>;
   collaborations: Record<string, CollaborationRun[]>;
+  workroomParents: Record<string, string>;
   setThreads: (threads: Thread[]) => void;
+  addThread: (thread: Thread) => void;
   updateThread: (thread: Thread) => void;
   removeThread: (threadId: string) => void;
   setCurrentThread: (thread: Thread | null) => void;
@@ -188,7 +208,30 @@ export const useChatStore = create<ChatState>((set) => ({
   typingAgents: {},
   streamChunks: {},
   collaborations: {},
-  setThreads: (threads) => set({ threads }),
+  workroomParents: {},
+  setThreads: (threads) =>
+    set((state) => ({
+      threads,
+      workroomParents: {
+        ...state.workroomParents,
+        ...Object.fromEntries(
+          threads
+            .filter((thread) => thread.type === 'WORKROOM' && thread.parentThreadId)
+            .map((thread) => [thread.id, thread.parentThreadId as string])
+        ),
+      },
+    })),
+  addThread: (thread) =>
+    set((state) => {
+      const exists = state.threads.some((item) => item.id === thread.id);
+      return {
+        threads: exists ? state.threads.map((item) => (item.id === thread.id ? { ...item, ...thread } : item)) : [thread, ...state.threads],
+        workroomParents:
+          thread.type === 'WORKROOM' && thread.parentThreadId
+            ? { ...state.workroomParents, [thread.id]: thread.parentThreadId }
+            : state.workroomParents,
+      };
+    }),
   updateThread: (thread) =>
     set((state) => ({
       threads: state.threads.map((item) => (item.id === thread.id ? { ...item, ...thread } : item)),
@@ -243,18 +286,67 @@ export const useChatStore = create<ChatState>((set) => ({
       messages: state.messages.filter((message) => message.id !== messageId),
     })),
   setCollaborations: (threadId, collaborations) =>
-    set((state) => ({
-      collaborations: {
-        ...state.collaborations,
-        [threadId]: collaborations,
-      },
-    })),
+    set((state) => {
+      const workroomEntries = collaborations
+        .filter((collaboration) => collaboration.workroomThreadId)
+        .map((collaboration) => [collaboration.workroomThreadId as string, collaboration.threadId]);
+      const workroomThreads: Thread[] = [];
+      for (const collaboration of collaborations) {
+        if (collaboration.workroomThread) {
+          workroomThreads.push({
+            ...collaboration.workroomThread,
+            parentThreadId: collaboration.threadId,
+            collaborationId: collaboration.id,
+          });
+        }
+      }
+      const threads = workroomThreads.reduce<Thread[]>((items, thread) => {
+        const exists = items.some((item) => item.id === thread.id);
+        return exists ? items.map((item) => (item.id === thread.id ? { ...item, ...thread } : item)) : [thread, ...items];
+      }, state.threads);
+      return {
+        threads,
+        workroomParents: {
+          ...state.workroomParents,
+          ...Object.fromEntries(workroomEntries),
+        },
+        collaborations: {
+          ...state.collaborations,
+          [threadId]: collaborations,
+        },
+      };
+    }),
   upsertCollaboration: (collaboration) =>
     set((state) => {
       const list = state.collaborations[collaboration.threadId] || [];
       const index = list.findIndex((item) => item.id === collaboration.id);
       const next = index === -1 ? [collaboration, ...list] : list.map((item) => (item.id === collaboration.id ? collaboration : item));
+      const hasWorkroomThread = collaboration.workroomThread && state.threads.some((thread) => thread.id === collaboration.workroomThreadId);
+      const threads =
+        collaboration.workroomThread && !hasWorkroomThread
+          ? [
+              {
+                ...collaboration.workroomThread,
+                parentThreadId: collaboration.threadId,
+                collaborationId: collaboration.id,
+              },
+              ...state.threads,
+            ]
+          : state.threads.map((thread) =>
+              thread.id === collaboration.workroomThreadId && collaboration.workroomThread
+                ? {
+                    ...thread,
+                    ...collaboration.workroomThread,
+                    parentThreadId: collaboration.threadId,
+                    collaborationId: collaboration.id,
+                  }
+                : thread
+            );
       return {
+        threads,
+        workroomParents: collaboration.workroomThreadId
+          ? { ...state.workroomParents, [collaboration.workroomThreadId]: collaboration.threadId }
+          : state.workroomParents,
         collaborations: {
           ...state.collaborations,
           [collaboration.threadId]: next,

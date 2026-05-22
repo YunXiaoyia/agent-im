@@ -64,6 +64,7 @@ model Thread {
   messages    Message[]
   invocations AgentInvocation[]
   collaborations CollaborationRun[]
+  workroomCollaborations CollaborationRun[] @relation("CollaborationRunWorkroomThread")
   artifacts   Artifact[]
   artifactDeployments ArtifactDeployment[]
 
@@ -221,6 +222,7 @@ model AgentInvocation {
 model CollaborationRun {
   id                 String   @id @default(uuid())
   threadId           String
+  workroomThreadId   String?
   initiatorId        String
   callbackToId       String
   question           String
@@ -243,6 +245,7 @@ model CollaborationRun {
   updatedAt          DateTime @updatedAt
 
   thread        Thread                   @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  workroomThread Thread?                 @relation("CollaborationRunWorkroomThread", fields: [workroomThreadId], references: [id], onDelete: SetNull)
   initiator     User                     @relation("CollaborationRunInitiator", fields: [initiatorId], references: [id], onDelete: Cascade)
   callbackTo    User                     @relation("CollaborationRunCallback", fields: [callbackToId], references: [id], onDelete: Cascade)
   canceledBy    User?                    @relation("CollaborationRunCanceledBy", fields: [canceledById], references: [id], onDelete: SetNull)
@@ -252,6 +255,7 @@ model CollaborationRun {
 
   @@unique([threadId, initiatorId, idempotencyKey])
   @@index([threadId, state, createdAt])
+  @@index([workroomThreadId])
   @@index([initiatorId, createdAt])
   @@map("collaboration_runs")
 }

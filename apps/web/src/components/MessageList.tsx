@@ -146,6 +146,8 @@ export default function MessageList({ onOpenArtifact }: { onOpenArtifact?: (arti
   const messages = useChatStore((state) => state.messages);
   const streamChunks = useChatStore((state) => state.streamChunks);
   const currentThread = useChatStore((state) => state.currentThread);
+  const threads = useChatStore((state) => state.threads);
+  const setCurrentThread = useChatStore((state) => state.setCurrentThread);
   const typingAgents = useChatStore((state) => state.typingAgents);
   const agents = useChatStore((state) => state.agents);
   const collaborationsByThread = useChatStore((state) => state.collaborations);
@@ -173,7 +175,13 @@ export default function MessageList({ onOpenArtifact }: { onOpenArtifact?: (arti
   }
 
   const currentTyping = typingAgents[currentThread.id] || [];
-  const currentCollaborations = collaborationsByThread[currentThread.id] || [];
+  const parentThreadId = currentThread.parentThreadId || null;
+  const isWorkroom = currentThread.type === 'WORKROOM';
+  const collaborationThreadId = parentThreadId || currentThread.id;
+  const currentCollaborations = collaborationsByThread[collaborationThreadId] || [];
+  const currentWorkroomRun = isWorkroom
+    ? currentCollaborations.find((run) => run.workroomThreadId === currentThread.id || run.id === currentThread.collaborationId)
+    : null;
   const pmMember = currentThread.members.find((member) => {
     const agent = agents.find((item) => item.id === member.userId);
     return agent?.config?.role === 'PM';
@@ -189,8 +197,26 @@ export default function MessageList({ onOpenArtifact }: { onOpenArtifact?: (arti
       }
       return message.senderId === pmMember.userId;
     });
-  }, [messages, pmMember?.userId, showWorkLog]);
+  }, [messages, pmMember?.userId, showWorkLog, isWorkroom]);
   const hiddenWorkLogCount = Math.max(0, messages.length - visibleMessages.length);
+  const openWorkroom = (workroomThreadId: string | null) => {
+    if (!workroomThreadId) {
+      return;
+    }
+    const thread = threads.find((item) => item.id === workroomThreadId);
+    if (thread) {
+      setCurrentThread(thread);
+    }
+  };
+  const backToMainThread = () => {
+    if (!parentThreadId) {
+      return;
+    }
+    const thread = threads.find((item) => item.id === parentThreadId);
+    if (thread) {
+      setCurrentThread(thread);
+    }
+  };
 
   // Group messages for date dividers
   const messageGroups: { date: string; messages: typeof messages }[] = [];
@@ -218,11 +244,19 @@ export default function MessageList({ onOpenArtifact }: { onOpenArtifact?: (arti
                 {currentThread.name || currentThread.members.map((m) => m.user.nickname || m.user.username).join(', ')}
               </h2>
               <div className="text-[10px] text-[#646a73] font-medium mt-0.5">
-                {pmMember ? 'PM 主线程' : currentThread.type === 'DIRECT' ? '私聊' : '群聊'} · {currentThread.members.length} 人
+              {isWorkroom ? 'PM 工作室' : pmMember ? 'PM 主线程' : currentThread.type === 'DIRECT' ? '私聊' : '群聊'} · {currentThread.members.length} 人
               </div>
             </div>
           </div>
-          {pmMember && (
+          {isWorkroom && parentThreadId ? (
+            <button
+              type="button"
+              onClick={backToMainThread}
+              className="text-[11px] font-semibold text-[#3370ff] border border-[#3370ff]/20 bg-[#e8f3ff]/60 hover:bg-[#e8f3ff] rounded-lg px-3 py-1.5 transition-colors"
+            >
+              返回 PM 主线程
+            </button>
+          ) : pmMember && (
             <button
               type="button"
               onClick={() => setShowWorkLog((value) => !value)}
@@ -234,7 +268,20 @@ export default function MessageList({ onOpenArtifact }: { onOpenArtifact?: (arti
         </div>
       </div>
 
-      {pmMember && (
+      {isWorkroom && currentWorkroomRun && (
+        <div className="px-6 py-2 bg-white/60 border-b border-[#dee0e3]/60 flex-shrink-0">
+          <div className="max-w-4xl mx-auto w-full flex items-center justify-between gap-3 text-[11px] text-[#646a73]">
+            <span className="truncate">
+              run {currentWorkroomRun.id} · 主线程 {currentWorkroomRun.threadId}
+            </span>
+            <span className="flex-shrink-0">
+              {currentWorkroomRun.state} · {currentWorkroomRun.participants.length} 个子任务
+            </span>
+          </div>
+        </div>
+      )}
+
+      {!isWorkroom && pmMember && (
         <div className="px-6 py-2 bg-white/60 border-b border-[#dee0e3]/60 flex-shrink-0">
           <div className="max-w-4xl mx-auto w-full flex items-center justify-between gap-3 text-[11px] text-[#646a73]">
             <span className="truncate">
@@ -249,7 +296,7 @@ export default function MessageList({ onOpenArtifact }: { onOpenArtifact?: (arti
         </div>
       )}
 
-      {showWorkLog && currentCollaborations.length > 0 && (
+      {!isWorkroom && showWorkLog && currentCollaborations.length > 0 && (
         <div className="px-6 py-3 bg-[#f8fbff] border-b border-[#dee0e3]/60 flex-shrink-0">
           <div className="max-w-4xl mx-auto w-full grid gap-2">
             {currentCollaborations.slice(0, 3).map((run) => (
@@ -261,9 +308,19 @@ export default function MessageList({ onOpenArtifact }: { onOpenArtifact?: (arti
                       {run.participants.map((participant) => `${participant.targetUser.nickname || participant.targetUser.username}:${participant.state}`).join(' · ')}
                     </div>
                   </div>
-                  <span className="text-[10px] font-bold text-[#3370ff] bg-[#e8f3ff] rounded px-2 py-1 flex-shrink-0">
-                    {run.state}
-                  </span>
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    <span className="text-[10px] font-bold text-[#3370ff] bg-[#e8f3ff] rounded px-2 py-1">
+                      {run.state}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openWorkroom(run.workroomThreadId)}
+                      disabled={!run.workroomThreadId}
+                      className="text-[10px] font-bold text-white bg-[#3370ff] rounded px-2 py-1 disabled:bg-[#c5c7ca]"
+                    >
+                      进入工作室
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}

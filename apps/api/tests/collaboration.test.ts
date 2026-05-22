@@ -163,6 +163,13 @@ describe('TT-13 Collaboration orchestration', () => {
     });
     expect(res.statusCode).toBe(201);
     const { collaboration } = JSON.parse(res.payload);
+    expect(collaboration.workroomThreadId).toBeTruthy();
+    expect(collaboration.workroomThread).toMatchObject({
+      id: collaboration.workroomThreadId,
+      type: 'WORKROOM',
+      parentThreadId: threadId,
+      collaborationId: collaboration.id,
+    });
     expect(collaboration.participants).toHaveLength(4);
     expect(collaboration.dispatchStrategy).toBe('parallel');
     expect(collaboration.plan).toContain('PM 协同编排');
@@ -192,7 +199,9 @@ describe('TT-13 Collaboration orchestration', () => {
     });
     const finalBody = JSON.parse(finalRes.payload);
     expect(finalBody.collaboration.state).toBe('COMPLETED');
+    expect(finalBody.collaboration.workroomThreadId).toBe(collaboration.workroomThreadId);
     expect(finalBody.collaboration.participants.every((participant: any) => participant.invocation?.state === 'COMPLETED')).toBe(true);
+    expect(finalBody.collaboration.participants.every((participant: any) => participant.invocation?.threadId === collaboration.workroomThreadId)).toBe(true);
     const startedTimes = finalBody.collaboration.participants.map((participant: any) => new Date(participant.startedAt).getTime());
     expect(Math.max(...startedTimes) - Math.min(...startedTimes)).toBeLessThan(200);
 
@@ -201,6 +210,33 @@ describe('TT-13 Collaboration orchestration', () => {
       orderBy: { createdAt: 'desc' },
     });
     expect(summaryMessage?.content).toContain('COMPLETED');
+
+    const workroomMessages = await prisma.message.findMany({
+      where: { threadId: collaboration.workroomThreadId },
+      orderBy: { createdAt: 'asc' },
+      include: { sender: true },
+    });
+    expect(workroomMessages.some((message) => message.content.includes('工作室启动'))).toBe(true);
+    expect(workroomMessages.filter((message) => message.content.includes('任务分派')).length).toBeGreaterThanOrEqual(4);
+    expect(workroomMessages.some((message) => message.content.includes('子任务状态'))).toBe(true);
+    expect(workroomMessages.some((message) => message.content.includes('工作室结论已回流主线程'))).toBe(true);
+    expect(workroomMessages.some((message) => message.senderId !== aliceId && message.sender.type === 'AGENT')).toBe(true);
+
+    const mainAgentMessages = await prisma.message.findMany({
+      where: {
+        threadId,
+        sender: { type: 'AGENT' },
+      },
+    });
+    expect(mainAgentMessages).toHaveLength(0);
+
+    const workroomRes = await server.inject({
+      method: 'GET',
+      url: `/api/collaborations/${collaboration.id}/workroom`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+    });
+    expect(workroomRes.statusCode).toBe(200);
+    expect(JSON.parse(workroomRes.payload).workroomThread.id).toBe(collaboration.workroomThreadId);
   });
 
   it('should deduplicate collaboration requests by idempotencyKey', async () => {

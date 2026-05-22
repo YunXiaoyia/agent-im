@@ -3,6 +3,7 @@ import { prisma } from '../prisma';
 export type CollaborationRunRow = {
   id: string;
   threadId: string;
+  workroomThreadId: string | null;
   initiatorId: string;
   callbackToId: string;
   question: string;
@@ -89,12 +90,13 @@ export async function listCollaborationRunsByThread(threadId: string): Promise<C
 export async function insertCollaborationRun(input: CollaborationRunRow): Promise<void> {
   await prisma.$executeRaw`
     INSERT INTO collaboration_runs (
-      id, threadId, initiatorId, callbackToId, question, context, plan, handoffDigest, dispatchStrategy, triggerType,
+      id, threadId, workroomThreadId, initiatorId, callbackToId, question, context, plan, handoffDigest, dispatchStrategy, triggerType,
       searchEvidenceRefs, overrideReason, idempotencyKey, timeoutMs, state, errorMessage,
       canceledById, createdAt, startedAt, finishedAt, canceledAt, updatedAt
     ) VALUES (
       ${input.id},
       ${input.threadId},
+      ${input.workroomThreadId},
       ${input.initiatorId},
       ${input.callbackToId},
       ${input.question},
@@ -125,6 +127,7 @@ export async function updateCollaborationRun(
     Pick<
       CollaborationRunRow,
       | 'state'
+      | 'workroomThreadId'
       | 'errorMessage'
       | 'canceledById'
       | 'startedAt'
@@ -144,6 +147,7 @@ export async function updateCollaborationRun(
     UPDATE collaboration_runs
     SET
       state = COALESCE(${input.state}, state),
+      workroomThreadId = COALESCE(${input.workroomThreadId}, workroomThreadId),
       errorMessage = COALESCE(${input.errorMessage}, errorMessage),
       canceledById = COALESCE(${input.canceledById}, canceledById),
       startedAt = COALESCE(${input.startedAt}, startedAt),

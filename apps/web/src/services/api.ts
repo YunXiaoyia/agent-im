@@ -50,6 +50,7 @@ export const threadApi = {
   sendMessage: (id: string, data: { content: string; mentions?: string[] }) =>
     api.post(`/threads/${id}/messages`, data),
   collaborations: (id: string) => api.get(`/threads/${id}/collaborations`),
+  collaborationWorkroom: (id: string) => api.get(`/collaborations/${id}/workroom`),
 };
 
 export const artifactApi = {

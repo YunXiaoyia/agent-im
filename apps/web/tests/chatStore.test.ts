@@ -13,6 +13,7 @@ describe('chatStore', () => {
       typingAgents: {},
       streamChunks: {},
       collaborations: {},
+      workroomParents: {},
     });
   });
 
@@ -48,6 +49,8 @@ describe('chatStore', () => {
     const collaboration = {
       id: 'run1',
       threadId: 't1',
+      workroomThreadId: null,
+      workroomThread: null,
       initiatorId: 'u1',
       callbackToId: 'u1',
       question: 'Build dashboard',
@@ -69,5 +72,45 @@ describe('chatStore', () => {
 
     expect(useChatStore.getState().collaborations.t1).toHaveLength(1);
     expect(useChatStore.getState().collaborations.t1[0].state).toBe('COMPLETED');
+  });
+
+  it('should index collaboration workroom thread under parent thread', () => {
+    const collaboration = {
+      id: 'run1',
+      threadId: 'main-thread',
+      workroomThreadId: 'workroom-thread',
+      workroomThread: {
+        id: 'workroom-thread',
+        type: 'WORKROOM',
+        name: '工作室 · Build dashboard',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        members: [],
+      },
+      initiatorId: 'u1',
+      callbackToId: 'u1',
+      question: 'Build dashboard',
+      context: null,
+      plan: 'plan',
+      dispatchStrategy: 'parallel',
+      triggerType: 'manual',
+      state: 'RUNNING',
+      errorMessage: null,
+      createdAt: new Date().toISOString(),
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+      participants: [],
+      conflicts: [],
+    };
+
+    useChatStore.getState().upsertCollaboration(collaboration);
+
+    expect(useChatStore.getState().workroomParents['workroom-thread']).toBe('main-thread');
+    expect(useChatStore.getState().threads[0]).toMatchObject({
+      id: 'workroom-thread',
+      type: 'WORKROOM',
+      parentThreadId: 'main-thread',
+      collaborationId: 'run1',
+    });
   });
 });

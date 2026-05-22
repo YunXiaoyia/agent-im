@@ -71,12 +71,23 @@ export default function ChatPage() {
   useEffect(() => {
     if (currentThread) {
       joinThread(currentThread.id);
+      const collaborationThreadId = currentThread.parentThreadId || currentThread.id;
+      const collaborationDetailRequest =
+        currentThread.parentThreadId && currentThread.collaborationId
+          ? threadApi.collaborationWorkroom(currentThread.collaborationId)
+          : Promise.resolve(null);
       Promise.all([
         threadApi.messages(currentThread.id),
-        threadApi.collaborations(currentThread.id),
-      ]).then(([messagesRes, collaborationsRes]) => {
+        currentThread.parentThreadId ? Promise.resolve(null) : threadApi.collaborations(currentThread.id),
+        collaborationDetailRequest,
+      ]).then(([messagesRes, collaborationsRes, workroomRes]) => {
         setMessages(messagesRes.data.messages || []);
-        setCollaborations(currentThread.id, collaborationsRes.data.collaborations || []);
+        if (collaborationsRes) {
+          setCollaborations(collaborationThreadId, collaborationsRes.data.collaborations || []);
+        }
+        if (workroomRes?.data?.collaboration) {
+          setCollaborations(collaborationThreadId, [workroomRes.data.collaboration]);
+        }
       });
     }
     return () => {

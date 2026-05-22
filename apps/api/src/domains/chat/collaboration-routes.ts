@@ -115,6 +115,30 @@ export async function collaborationRoutes(app: FastifyInstance) {
     return reply.send({ collaboration });
   });
 
+  app.get('/collaborations/:id/workroom', { preHandler: [(app as any).authenticate] }, async (request, reply) => {
+    const userId = (request as any).user.userId;
+    const { id } = request.params as any;
+
+    const collaboration = await getCollaborationRun(id);
+    if (!collaboration) {
+      return reply.status(404).send({ error: 'Collaboration not found' });
+    }
+
+    const access = await assertThreadMember(collaboration.threadId, userId);
+    if (!access.ok) {
+      return reply.status(access.statusCode).send({ error: access.error });
+    }
+
+    if (!collaboration.workroomThreadId || !collaboration.workroomThread) {
+      return reply.status(404).send({ error: 'Workroom not found' });
+    }
+
+    return reply.send({
+      workroomThread: collaboration.workroomThread,
+      collaboration,
+    });
+  });
+
   app.post('/collaborations/:id/cancel', { preHandler: [(app as any).authenticate] }, async (request, reply) => {
     const userId = (request as any).user.userId;
     const { id } = request.params as any;
