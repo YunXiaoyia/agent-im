@@ -40,7 +40,7 @@ const providerDefaults: Record<string, { model: string; baseUrl?: string; apiKey
     baseUrl: 'https://aip.baidubce.com/rpc/2.0/ai_custom/v1/wenxinworkshop/chat/completions',
     apiKeyEnv: 'ERNIE_API_KEY',
   },
-  kimi: { model: 'moonshot-v1-8k', baseUrl: 'https://api.moonshot.cn/v1', apiKeyEnv: 'MOONSHOT_API_KEY' },
+  kimi: { model: 'kimi-for-coding', baseUrl: 'https://api.kimi.com/coding/v1', apiKeyEnv: 'KIMI_API_KEY' },
   'kimi-bailian-us': { model: 'moonshot-v1-8k', baseUrl: 'https://dashscope-us.aliyuncs.com/compatible-mode/v1', apiKeyEnv: 'DASHSCOPE_API_KEY' },
   moonshot: { model: 'moonshot-v1-8k', baseUrl: 'https://api.moonshot.cn/v1', apiKeyEnv: 'MOONSHOT_API_KEY' },
   ollama: { model: 'qwen2.5-coder', baseUrl: 'http://127.0.0.1:11434/v1' },

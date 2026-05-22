@@ -477,9 +477,9 @@ agentRuntimeRegistry.registerAdapter(
 );
 agentRuntimeRegistry.registerAdapter(
   new OpenAICompatibleProviderAdapter('kimi', {
-    baseUrl: 'https://api.moonshot.cn/v1',
-    apiKeyEnv: ['MOONSHOT_API_KEY', 'KIMI_API_KEY'],
-    models: ['moonshot-v1-8k', 'moonshot-v1-32k', 'moonshot-v1-128k'],
+    baseUrl: 'https://api.kimi.com/coding/v1',
+    apiKeyEnv: ['KIMI_API_KEY'],
+    models: ['kimi-for-coding'],
   })
 );
 agentRuntimeRegistry.registerAdapter(

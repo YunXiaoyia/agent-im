@@ -46,10 +46,12 @@ API 在非测试环境下会强制检查这些变量：
 | `hunyuan` | `https://api.hunyuan.cloud.tencent.com` | `HUNYUAN_API_KEY` |
 | `hunyuan-intl` | `https://hunyuan.ai.intl.tencentcloudapi.com` | `HUNYUAN_API_KEY` |
 | `ernie` | `https://aip.baidubce.com/rpc/2.0/ai_custom/v1/wenxinworkshop/chat/completions` | `ERNIE_API_KEY` |
-| `kimi` / `moonshot` | `https://api.moonshot.cn/v1` | `MOONSHOT_API_KEY` |
+| `kimi` | `https://api.kimi.com/coding/v1` | `KIMI_API_KEY` |
 | `kimi-bailian-us` | `https://dashscope-us.aliyuncs.com/compatible-mode/v1` | `DASHSCOPE_API_KEY` |
+| `moonshot` | `https://api.moonshot.cn/v1` | `MOONSHOT_API_KEY` |
 
 当前真实调用链使用 OpenAI-compatible `/chat/completions` 格式；Anthropic 兼容格式的 URL 暂不接入这个 provider。
+Kimi Code 的 OpenAI 兼容 Endpoint 为 `https://api.kimi.com/coding/v1/chat/completions`，默认模型为 `kimi-for-coding`；Anthropic 兼容 Endpoint 为 `https://api.kimi.com/coding/v1/messages`，当前暂不接入。
 
 ### 安装与启动
 
