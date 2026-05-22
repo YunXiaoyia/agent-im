@@ -24,6 +24,15 @@ async function loginAdmin() {
   return JSON.parse(res.payload).token as string;
 }
 
+async function loginUser(username: string, password: string) {
+  const res = await server.inject({
+    method: 'POST',
+    url: '/api/auth/login',
+    payload: { username, password },
+  });
+  return JSON.parse(res.payload).token as string;
+}
+
 function waitForMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -407,5 +416,41 @@ describe('TT-12 Provider runtime selection, fallback, and health', () => {
     expect(contract.safety.forbidsSecretLogging).toBe(true);
     expect(contract.collaboration.forbidProviderFanout).toBe(true);
     expect(contract.cliAndRemoteRegistration.registry).toBe('AgentRuntimeRegistry');
+  });
+
+  it('allows an authenticated non-admin user to update existing agent provider config', async () => {
+    const bobToken = await loginUser('bob', 'password');
+    const agent = await prisma.user.findFirst({
+      where: { username: 'dev', type: 'AGENT' },
+      include: { agentConfig: true },
+    });
+    expect(agent?.agentConfig).toBeTruthy();
+
+    const res = await server.inject({
+      method: 'PUT',
+      url: `/api/agents/${agent!.id}`,
+      headers: { authorization: `Bearer ${bobToken}` },
+      payload: {
+        provider: 'ollama',
+        model: 'qwen2.5-coder',
+        parameters: { baseUrl: 'http://127.0.0.1:11434/v1', stream: false },
+      },
+    });
+
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.payload);
+    expect(body.agent.config.provider).toBe('ollama');
+    expect(body.agent.config.model).toBe('qwen2.5-coder');
+
+    await server.inject({
+      method: 'PUT',
+      url: `/api/agents/${agent!.id}`,
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        provider: agent!.agentConfig!.provider,
+        model: agent!.agentConfig!.model,
+        parameters: agent!.agentConfig!.parameters ? JSON.parse(agent!.agentConfig!.parameters) : null,
+      },
+    });
   });
 });

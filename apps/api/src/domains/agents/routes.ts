@@ -75,7 +75,7 @@ export async function agentRoutes(app: FastifyInstance) {
     };
   });
 
-  app.get('/runtime/health', { preHandler: [(app as any).authenticate, (app as any).requireAdmin] }, async (request) => {
+  app.get('/runtime/health', { preHandler: [(app as any).authenticate] }, async (request) => {
     const { provider = 'mock', model = 'mock' } = request.query as any;
     return { health: agentRuntimeRegistry.health(provider, model) };
   });
@@ -230,7 +230,7 @@ export async function agentRoutes(app: FastifyInstance) {
   });
 
   // Update agent
-  app.put('/:id', { preHandler: [(app as any).authenticate, (app as any).requireAdmin] }, async (request, reply) => {
+  app.put('/:id', { preHandler: [(app as any).authenticate] }, async (request, reply) => {
     const actorId = (request as any).user.userId;
     const { id } = request.params as any;
     const { nickname, role, provider, model, systemPrompt, parameters, skills } = request.body as any;
