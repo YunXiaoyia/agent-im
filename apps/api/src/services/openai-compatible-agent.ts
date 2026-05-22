@@ -54,6 +54,10 @@ function asString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
+function isByteString(value: string): boolean {
+  return [...value].every((char) => (char.codePointAt(0) || 0) <= 255);
+}
+
 function asNumber(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string' && value.trim()) {
@@ -81,7 +85,12 @@ function joinUrl(baseUrl: string, path: string): string {
 
 function resolveApiKey(provider: string, parameters: Record<string, unknown> | null, defaults: ProviderDefaults): string | undefined {
   const explicitApiKey = asString(parameters?.apiKey);
-  if (explicitApiKey) return explicitApiKey;
+  if (explicitApiKey) {
+    if (!isByteString(explicitApiKey)) {
+      throw new Error(`Provider ${provider} API key contains invalid characters`);
+    }
+    return explicitApiKey;
+  }
 
   const providerKey = providerEnvKey(provider);
   const explicitEnv = asString(parameters?.apiKeyEnv);
@@ -94,7 +103,12 @@ function resolveApiKey(provider: string, parameters: Record<string, unknown> | n
 
   for (const name of candidates) {
     const value = process.env[name];
-    if (value) return value;
+    if (value) {
+      if (!isByteString(value)) {
+        throw new Error(`Provider ${provider} API key from ${name} contains invalid characters`);
+      }
+      return value;
+    }
   }
 }
 

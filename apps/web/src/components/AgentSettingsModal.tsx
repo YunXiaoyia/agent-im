@@ -74,6 +74,10 @@ function getBooleanParam(agent: Agent | null, key: string, fallback: boolean): b
   return fallback;
 }
 
+function isByteString(value: string): boolean {
+  return [...value].every((char) => (char.codePointAt(0) || 0) <= 255);
+}
+
 export default function AgentSettingsModal({ onClose }: AgentSettingsModalProps) {
   const agents = useChatStore((state) => state.agents);
   const setAgents = useChatStore((state) => state.setAgents);
@@ -156,6 +160,10 @@ export default function AgentSettingsModal({ onClose }: AgentSettingsModalProps)
     setError('');
     setStatus('');
     try {
+      if (apiKey.trim() && !isByteString(apiKey.trim())) {
+        setError('API Key 只能填写密钥本身，不能包含中文或整段说明文字');
+        return;
+      }
       const parameters = buildParameters();
       await agentApi.update(selectedAgent.id, {
         nickname,

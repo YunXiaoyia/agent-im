@@ -388,6 +388,27 @@ describe('TT-12 Provider runtime selection, fallback, and health', () => {
     expect(requestBody.model).toBe('kimi-for-coding');
   });
 
+  it('rejects API keys that cannot be sent as authorization headers', async () => {
+    const createRes = await server.inject({
+      method: 'POST',
+      url: '/api/agents',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        username: `provider_bad_key_${Date.now()}`,
+        role: 'PM',
+        provider: 'kimi',
+        model: 'kimi-for-coding',
+        parameters: {
+          apiKey: '我的 Kimi API Key',
+          stream: false,
+        },
+      },
+    });
+
+    expect(createRes.statusCode).toBe(400);
+    expect(JSON.parse(createRes.payload).reason).toContain('API key contains invalid characters');
+  });
+
   it('supports providers with a full chat completions URL', async () => {
     let requestedUrl = '';
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
