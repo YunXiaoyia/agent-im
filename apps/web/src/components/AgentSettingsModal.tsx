@@ -168,6 +168,10 @@ export default function AgentSettingsModal({ onClose }: AgentSettingsModalProps)
         setError('API Key 只能填写密钥本身，不能包含中文或整段说明文字');
         return;
       }
+      if (apiKey.trim() && (apiKey.trim() === model.trim() || looksLikeUrl(apiKey))) {
+        setError('API Key 不能填写模型名或接口地址；如果使用 .env，请把 API Key 输入框留空');
+        return;
+      }
       if (!isMock && looksLikeUrl(model)) {
         setError('模型字段只能填写模型名，例如 deepseek-v4-flash；Base URL 请填到 Base URL 字段');
         return;

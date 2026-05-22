@@ -143,6 +143,11 @@ function resolveConfig(config: AgentRuntimeAdapterConfig, defaults: ProviderDefa
     throw new Error(`Provider ${config.provider} model must be a model name, not a URL`);
   }
 
+  const explicitApiKey = asString(parameters?.apiKey);
+  if (explicitApiKey && (explicitApiKey === config.model || looksLikeUrl(explicitApiKey))) {
+    throw new Error(`Provider ${config.provider} API key must be a secret key, not a model name or URL`);
+  }
+
   const baseUrl = resolveBaseUrl(config.provider, parameters, defaults);
   if (!baseUrl) {
     throw new Error(`Provider ${config.provider} baseUrl is not configured`);

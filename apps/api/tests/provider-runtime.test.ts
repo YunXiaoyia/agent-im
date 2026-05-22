@@ -430,6 +430,27 @@ describe('TT-12 Provider runtime selection, fallback, and health', () => {
     expect(JSON.parse(createRes.payload).reason).toContain('model must be a model name');
   });
 
+  it('rejects API keys that match the configured model name', async () => {
+    const createRes = await server.inject({
+      method: 'POST',
+      url: '/api/agents',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        username: `provider_model_key_${Date.now()}`,
+        role: 'PM',
+        provider: 'deepseek',
+        model: 'deepseek-v4-flash',
+        parameters: {
+          apiKey: 'deepseek-v4-flash',
+          stream: false,
+        },
+      },
+    });
+
+    expect(createRes.statusCode).toBe(400);
+    expect(JSON.parse(createRes.payload).reason).toContain('API key must be a secret key');
+  });
+
   it('supports providers with a full chat completions URL', async () => {
     let requestedUrl = '';
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
