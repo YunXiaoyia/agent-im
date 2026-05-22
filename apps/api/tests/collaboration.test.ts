@@ -770,6 +770,129 @@ describe('TT-13 Collaboration orchestration', () => {
     expect(audit.some((row) => row.metadata?.includes('manual review already completed'))).toBe(true);
   });
 
+  it('should build handoff digest without prior artifacts when thread has none', async () => {
+    const agents = await prisma.user.findMany({
+      where: { type: 'AGENT' },
+      include: { agentConfig: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const devAgent = agents.find((agent) => agent.agentConfig?.role === 'DEV');
+    if (!devAgent) throw new Error('DEV agent not found');
+
+    const devService = new ControlledAgentService({
+      text: '已完成结论：无前置产物，直接开始新任务。',
+      delayMs: 20,
+    });
+    agentRegistry.register(devAgent.id, devService);
+
+    const threadId = await createThreadWithMembers([devAgent.id]);
+    const res = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/collaborations`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: {
+        targets: [devAgent.id],
+        question: '从零开始设计首页',
+        callbackTo: aliceId,
+        triggerType: 'manual',
+        taskMetadata: {
+          [devAgent.id]: {
+            taskTitle: '首页设计',
+            taskPrompt: '没有前置产物，请直接给出首页设计思路。',
+            priority: 'NORMAL',
+          },
+        },
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    const { collaboration } = JSON.parse(res.payload);
+    expect(collaboration.handoffDigest.artifactRefs).toHaveLength(0);
+    expect(collaboration.participants[0].handoffDigest.openQuestions.length).toBeGreaterThanOrEqual(1);
+
+    await waitForCondition(async () => {
+      const latest = await server.inject({
+        method: 'GET',
+        url: `/api/collaborations/${collaboration.id}`,
+        headers: { authorization: `Bearer ${aliceToken}` },
+      });
+      const body = JSON.parse(latest.payload);
+      return body.collaboration.state === 'COMPLETED';
+    }, 10000);
+
+    const latest = await server.inject({
+      method: 'GET',
+      url: `/api/collaborations/${collaboration.id}`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+    });
+    const body = JSON.parse(latest.payload);
+    expect(body.collaboration.handoffDigest.completedConclusions.join('\n')).toContain('无前置产物');
+    expect(body.collaboration.handoffDigest.artifactRefs).toHaveLength(0);
+  });
+
+  it('should propagate handoff digest through WS collaboration:start and preserve trace fields', async () => {
+    const agents = await prisma.user.findMany({
+      where: { type: 'AGENT' },
+      include: { agentConfig: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const qaAgent = agents.find((agent) => agent.agentConfig?.role === 'QA');
+    if (!qaAgent) throw new Error('QA agent not found');
+
+    const qaService = new ControlledAgentService({
+      text: '已完成结论：QA 已收到上下文摘要并准备测试。',
+      delayMs: 20,
+    });
+    agentRegistry.register(qaAgent.id, qaService);
+
+    const threadId = await createThreadWithMembers([qaAgent.id]);
+    const socket = await createSocket(aliceToken);
+    await socket.emitClientEvent('thread:join', { threadId });
+
+    const collaborationEvents: any[] = [];
+    socket.onServerEvent('collaboration:update', (payload) => collaborationEvents.push(payload));
+
+    await socket.emitClientEvent('collaboration:start', {
+      threadId,
+      targets: [qaAgent.id],
+      question: '验证登录页交互',
+      context: '沿用之前的登录页原型进行 QA 验证。',
+      callbackTo: aliceId,
+      triggerType: 'manual',
+      taskMetadata: {
+        [qaAgent.id]: {
+          taskTitle: '登录页 QA',
+          taskPrompt: '基于已有登录页原型列出测试用例。',
+          priority: 'HIGH',
+        },
+      },
+    });
+
+    await waitForCondition(async () => {
+      const latest = await server.inject({
+        method: 'GET',
+        url: `/api/threads/${threadId}/collaborations`,
+        headers: { authorization: `Bearer ${aliceToken}` },
+      });
+      const body = JSON.parse(latest.payload);
+      return body.collaborations.length > 0 && body.collaborations[0].state === 'COMPLETED';
+    }, 10000);
+
+    expect(qaService.contexts.length).toBeGreaterThanOrEqual(1);
+    const ctx = qaService.contexts[0];
+    expect(ctx.handoffDigest).toBeDefined();
+    expect(ctx.handoffDigest!.taskGoal).toContain('基于已有登录页原型列出测试用例');
+    expect(ctx.handoffDigest!.roleConstraints).toEqual(expect.arrayContaining(['以 QA 角色回答']));
+    expect(ctx.sourceMessageId).toBeDefined();
+    expect(ctx.providerSessionId).toMatch(/^ps_[a-f0-9]{24}$/);
+    expect(ctx.invocationId).toBeDefined();
+
+    expect(collaborationEvents.length).toBeGreaterThan(0);
+    const finalEvent = collaborationEvents[collaborationEvents.length - 1].collaboration;
+    expect(finalEvent.state).toBe('COMPLETED');
+    expect(finalEvent.handoffDigest).toBeDefined();
+    expect(finalEvent.handoffDigest.completedConclusions.join('\n')).toContain('QA 已收到上下文摘要');
+  });
+
   it('should block collaboration start from non-member websocket client', async () => {
     const agents = await prisma.user.findMany({ where: { type: 'AGENT' }, orderBy: { createdAt: 'asc' } });
     const target = agents[0];
