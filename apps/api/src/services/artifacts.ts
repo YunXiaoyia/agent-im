@@ -51,12 +51,34 @@ type ArtifactDeploymentRow = {
   updatedAt: Date;
 };
 
+export class ArtifactDeploymentRequestError extends Error {
+  statusCode: number;
+
+  constructor(message: string, statusCode = 400) {
+    super(message);
+    this.name = 'ArtifactDeploymentRequestError';
+    this.statusCode = statusCode;
+  }
+}
+
 export interface ExtractedArtifact {
   kind: ArtifactKind;
   title: string;
   content: string;
   contentType: string;
   metadata: Record<string, unknown>;
+}
+
+export interface ArtifactDeploymentResult {
+  artifact: ArtifactDTO;
+  deployment: ArtifactDeploymentDTO;
+}
+
+export interface ArtifactDeploymentContent {
+  deployment: ArtifactDeploymentDTO;
+  title: string;
+  content: string;
+  contentType: string;
 }
 
 function parseMetadata(raw: string | null | undefined): Record<string, unknown> | null {
@@ -366,6 +388,160 @@ export async function createArtifactVersion(input: {
   return getArtifactForThread(artifact.id, input.threadId);
 }
 
+export async function deployArtifactVersion(input: {
+  artifactId: string;
+  threadId: string;
+  actorId: string;
+  versionId?: string;
+  forceFailure?: boolean;
+  metadata?: Record<string, unknown> | null;
+}): Promise<ArtifactDeploymentResult | null> {
+  const artifact = await getArtifactRow(input.artifactId);
+  if (!artifact || artifact.threadId !== input.threadId) {
+    return null;
+  }
+
+  const versions = [...artifact.versions].sort((a, b) => b.version - a.version);
+  const targetVersion = input.versionId ? versions.find((version) => version.id === input.versionId) : versions[0];
+  if (!targetVersion) {
+    throw new ArtifactDeploymentRequestError('Artifact version not found', 404);
+  }
+
+  const deploymentId = randomUUID();
+  const now = new Date();
+  const baseMetadata = {
+    ...(input.metadata || {}),
+    publisher: 'mock-artifact-publisher',
+    requestedVersion: targetVersion.version,
+    requestedAt: now.toISOString(),
+    stateTransitions: [ArtifactDeploymentStatus.PENDING],
+  };
+
+  await prisma.$executeRaw`
+    INSERT INTO artifact_deployments (
+      id, artifactId, versionId, threadId, actorId, status, previewUrl, publishedUrl, errorMessage, metadata, createdAt, updatedAt
+    )
+    VALUES (
+      ${deploymentId},
+      ${artifact.id},
+      ${targetVersion.id},
+      ${input.threadId},
+      ${input.actorId},
+      ${ArtifactDeploymentStatus.PENDING},
+      ${null},
+      ${null},
+      ${null},
+      ${stringifyMetadata(baseMetadata)},
+      ${now},
+      ${now}
+    )
+  `;
+
+  await updateArtifactDeployment({
+    deploymentId,
+    status: ArtifactDeploymentStatus.RUNNING,
+    metadata: {
+      ...baseMetadata,
+      startedAt: new Date().toISOString(),
+      stateTransitions: [ArtifactDeploymentStatus.PENDING, ArtifactDeploymentStatus.RUNNING],
+    },
+  });
+
+  const failureMessage = getDeploymentFailureMessage(targetVersion.content, input.forceFailure);
+  if (failureMessage) {
+    await updateArtifactDeployment({
+      deploymentId,
+      status: ArtifactDeploymentStatus.FAILED,
+      errorMessage: failureMessage,
+      metadata: {
+        ...baseMetadata,
+        failedAt: new Date().toISOString(),
+        failureKind: input.forceFailure ? 'forced' : 'content_marker',
+        stateTransitions: [
+          ArtifactDeploymentStatus.PENDING,
+          ArtifactDeploymentStatus.RUNNING,
+          ArtifactDeploymentStatus.FAILED,
+        ],
+      },
+    });
+    const nextArtifact = await getArtifactForThread(artifact.id, input.threadId);
+    const deployment = await getArtifactDeploymentRow(deploymentId);
+    if (!nextArtifact || !deployment) {
+      throw new Error('Artifact deployment failed to persist');
+    }
+    return { artifact: nextArtifact, deployment: buildArtifactDeploymentDto(deployment) };
+  }
+
+  const { previewUrl, publishedUrl } = buildDeploymentUrls(input.threadId, artifact.id, deploymentId);
+  await updateArtifactDeployment({
+    deploymentId,
+    status: ArtifactDeploymentStatus.SUCCEEDED,
+    previewUrl,
+    publishedUrl,
+    metadata: {
+      ...baseMetadata,
+      completedAt: new Date().toISOString(),
+      publishedVersion: targetVersion.version,
+      stateTransitions: [
+        ArtifactDeploymentStatus.PENDING,
+        ArtifactDeploymentStatus.RUNNING,
+        ArtifactDeploymentStatus.SUCCEEDED,
+      ],
+    },
+  });
+
+  const nextArtifact = await getArtifactForThread(artifact.id, input.threadId);
+  const deployment = await getArtifactDeploymentRow(deploymentId);
+  if (!nextArtifact || !deployment) {
+    throw new Error('Artifact deployment failed to persist');
+  }
+
+  return { artifact: nextArtifact, deployment: buildArtifactDeploymentDto(deployment) };
+}
+
+export async function getArtifactDeploymentContent(input: {
+  threadId: string;
+  artifactId: string;
+  deploymentId: string;
+}): Promise<ArtifactDeploymentContent | null> {
+  const rows = await prisma.$queryRaw<
+    Array<
+      ArtifactDeploymentRow & {
+        artifactTitle: string;
+        versionTitle: string;
+        versionContent: string;
+        versionContentType: string;
+      }
+    >
+  >`
+    SELECT
+      d.*,
+      a.title AS artifactTitle,
+      v.title AS versionTitle,
+      v.content AS versionContent,
+      v.contentType AS versionContentType
+    FROM artifact_deployments d
+    JOIN artifacts a ON a.id = d.artifactId
+    JOIN artifact_versions v ON v.id = d.versionId
+    WHERE d.id = ${input.deploymentId}
+      AND d.artifactId = ${input.artifactId}
+      AND d.threadId = ${input.threadId}
+    LIMIT 1
+  `;
+
+  const row = rows[0];
+  if (!row) {
+    return null;
+  }
+
+  return {
+    deployment: buildArtifactDeploymentDto(row),
+    title: row.versionTitle || row.artifactTitle,
+    content: row.versionContent,
+    contentType: row.versionContentType || 'text/plain',
+  };
+}
+
 async function findArtifactByMessageKindTitle(messageId: string, kind: ArtifactKind, title: string): Promise<ArtifactRow | null> {
   const rows = await prisma.$queryRaw<Array<Omit<ArtifactRow, 'versions' | 'deployments'>>>`
     SELECT *
@@ -422,6 +598,54 @@ async function getArtifactRow(artifactId: string): Promise<ArtifactRow | null> {
     versions,
     deployments,
   };
+}
+
+async function getArtifactDeploymentRow(deploymentId: string): Promise<ArtifactDeploymentRow | null> {
+  const rows = await prisma.$queryRaw<ArtifactDeploymentRow[]>`
+    SELECT *
+    FROM artifact_deployments
+    WHERE id = ${deploymentId}
+    LIMIT 1
+  `;
+  return rows[0] || null;
+}
+
+async function updateArtifactDeployment(input: {
+  deploymentId: string;
+  status: ArtifactDeploymentStatus;
+  previewUrl?: string | null;
+  publishedUrl?: string | null;
+  errorMessage?: string | null;
+  metadata?: Record<string, unknown> | null;
+}): Promise<void> {
+  await prisma.$executeRaw`
+    UPDATE artifact_deployments
+    SET status = ${input.status},
+        previewUrl = ${input.previewUrl ?? null},
+        publishedUrl = ${input.publishedUrl ?? null},
+        errorMessage = ${input.errorMessage ?? null},
+        metadata = ${stringifyMetadata(input.metadata)},
+        updatedAt = ${new Date()}
+    WHERE id = ${input.deploymentId}
+  `;
+}
+
+function buildDeploymentUrls(threadId: string, artifactId: string, deploymentId: string) {
+  const basePath = `/api/threads/${threadId}/artifacts/${artifactId}/deployments/${deploymentId}`;
+  return {
+    previewUrl: `${basePath}/preview`,
+    publishedUrl: `${basePath}/published`,
+  };
+}
+
+function getDeploymentFailureMessage(content: string, forceFailure?: boolean): string | null {
+  if (forceFailure) {
+    return 'Artifact deployment failed by request';
+  }
+  if (content.includes('[[deploy:fail]]')) {
+    return 'Artifact deployment failed because content contains [[deploy:fail]]';
+  }
+  return null;
 }
 
 async function insertArtifactVersion(input: ArtifactVersionRow): Promise<ArtifactVersionRow> {

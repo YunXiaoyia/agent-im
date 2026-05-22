@@ -58,6 +58,11 @@ export const artifactApi = {
     artifactId: string,
     data: { title?: string; content: string; contentType?: string; metadata?: Record<string, unknown> | null }
   ) => api.post(`/threads/${threadId}/artifacts/${artifactId}/versions`, data),
+  deploy: (
+    threadId: string,
+    artifactId: string,
+    data: { versionId?: string; forceFailure?: boolean; metadata?: Record<string, unknown> | null }
+  ) => api.post(`/threads/${threadId}/artifacts/${artifactId}/deployments`, data),
 };
 
 export const agentApi = {

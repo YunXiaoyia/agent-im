@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { artifactApi } from '../services/api';
-import type { Artifact, ArtifactSummary, ArtifactVersion } from '../store/chatStore';
+import type { Artifact, ArtifactDeployment, ArtifactSummary, ArtifactVersion } from '../store/chatStore';
 
 interface ArtifactPanelProps {
   artifact: ArtifactSummary;
@@ -26,6 +26,36 @@ function formatTime(iso: string) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')} ${String(
     date.getHours()
   ).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+function deploymentLabel(status: string) {
+  switch (status) {
+    case 'PENDING':
+      return '等待中';
+    case 'RUNNING':
+      return '部署中';
+    case 'SUCCEEDED':
+      return '已发布';
+    case 'FAILED':
+      return '失败';
+    case 'ROLLED_BACK':
+      return '已回滚';
+    default:
+      return status;
+  }
+}
+
+function deploymentBadgeClass(status: string) {
+  switch (status) {
+    case 'SUCCEEDED':
+      return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+    case 'FAILED':
+      return 'bg-red-50 text-red-700 border-red-200';
+    case 'RUNNING':
+      return 'bg-blue-50 text-blue-700 border-blue-200';
+    default:
+      return 'bg-gray-50 text-gray-600 border-gray-200';
+  }
 }
 
 function parseCodeFiles(content: string): Array<{ path: string; language?: string; content: string }> {
@@ -141,6 +171,7 @@ export default function ArtifactPanel({ artifact, onClose, onUpdated }: Artifact
   const [title, setTitle] = useState(artifact.title);
   const [mode, setMode] = useState<'preview' | 'edit'>('preview');
   const [saving, setSaving] = useState(false);
+  const [deploying, setDeploying] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -213,6 +244,28 @@ export default function ArtifactPanel({ artifact, onClose, onUpdated }: Artifact
     }
   };
 
+  const handleDeploy = async () => {
+    setDeploying(true);
+    setError(null);
+    try {
+      const res = await artifactApi.deploy(artifact.threadId, artifact.id, {
+        versionId: selectedVersion.id,
+        metadata: { source: 'artifact-panel' },
+      });
+      const next = res.data.artifact as Artifact;
+      setDetail(next);
+      onUpdated?.(next);
+    } catch (err: any) {
+      setError(err.response?.data?.error || '部署失败');
+    } finally {
+      setDeploying(false);
+    }
+  };
+
+  const deploymentsForSelectedVersion = currentArtifact.deployments.filter(
+    (deployment) => deployment.versionId === selectedVersion.id
+  );
+
   return (
     <aside className="w-[480px] max-w-[42vw] h-full bg-white border-l border-gray-200 flex flex-col shadow-xl">
       <div className="px-4 py-3 border-b border-gray-200 flex items-center justify-between gap-3">
@@ -245,6 +298,14 @@ export default function ArtifactPanel({ artifact, onClose, onUpdated }: Artifact
         >
           编辑
         </button>
+        <button
+          type="button"
+          onClick={handleDeploy}
+          disabled={deploying}
+          className="px-3 py-1.5 rounded-md text-sm bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
+        >
+          {deploying ? '部署中' : '部署'}
+        </button>
         <select
           value={selectedVersion.id}
           onChange={(event) => handleVersionChange(event.target.value)}
@@ -256,6 +317,48 @@ export default function ArtifactPanel({ artifact, onClose, onUpdated }: Artifact
             </option>
           ))}
         </select>
+      </div>
+
+      <div className="px-4 py-3 border-b border-gray-100 bg-white">
+        <div className="flex items-center justify-between mb-2">
+          <div className="text-xs font-medium text-gray-500">发布状态</div>
+          <div className="text-xs text-gray-400">当前版本 v{selectedVersion.version}</div>
+        </div>
+        {deploymentsForSelectedVersion.length === 0 ? (
+          <div className="text-xs text-gray-500">当前版本尚未部署</div>
+        ) : (
+          <div className="space-y-2">
+            {deploymentsForSelectedVersion.slice(0, 3).map((deployment: ArtifactDeployment) => (
+              <div key={deployment.id} className="rounded-md border border-gray-200 p-2 text-xs">
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span
+                    className={`px-2 py-0.5 rounded-full border ${deploymentBadgeClass(deployment.status)}`}
+                  >
+                    {deploymentLabel(deployment.status)}
+                  </span>
+                  <span className="text-gray-400">{formatTime(deployment.updatedAt)}</span>
+                </div>
+                {deployment.status === 'SUCCEEDED' && (
+                  <div className="space-y-1 break-all">
+                    {deployment.previewUrl && (
+                      <a href={deployment.previewUrl} target="_blank" rel="noreferrer" className="block text-blue-600 hover:underline">
+                        预览地址：{deployment.previewUrl}
+                      </a>
+                    )}
+                    {deployment.publishedUrl && (
+                      <a href={deployment.publishedUrl} target="_blank" rel="noreferrer" className="block text-blue-600 hover:underline">
+                        发布地址：{deployment.publishedUrl}
+                      </a>
+                    )}
+                  </div>
+                )}
+                {deployment.status === 'FAILED' && deployment.errorMessage && (
+                  <div className="text-red-600 break-words">{deployment.errorMessage}</div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {error && <div className="px-4 py-2 text-sm text-red-600 bg-red-50 border-b border-red-100">{error}</div>}
