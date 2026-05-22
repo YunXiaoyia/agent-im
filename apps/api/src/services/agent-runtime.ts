@@ -415,7 +415,7 @@ agentRuntimeRegistry.registerAdapter(
   new OpenAICompatibleProviderAdapter('deepseek', {
     baseUrl: 'https://api.deepseek.com',
     apiKeyEnv: ['DEEPSEEK_API_KEY'],
-    models: ['deepseek-chat', 'deepseek-reasoner'],
+    models: ['deepseek-v4-flash', 'deepseek-v4-pro', 'deepseek-chat', 'deepseek-reasoner'],
   })
 );
 agentRuntimeRegistry.registerAdapter(

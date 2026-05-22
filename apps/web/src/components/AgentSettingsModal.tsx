@@ -27,7 +27,7 @@ const providerOptions = [
 
 const providerDefaults: Record<string, { model: string; baseUrl?: string; apiKeyEnv?: string }> = {
   openai: { model: 'gpt-4o-mini', baseUrl: 'https://api.openai.com/v1', apiKeyEnv: 'OPENAI_API_KEY' },
-  deepseek: { model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com', apiKeyEnv: 'DEEPSEEK_API_KEY' },
+  deepseek: { model: 'deepseek-v4-flash', baseUrl: 'https://api.deepseek.com', apiKeyEnv: 'DEEPSEEK_API_KEY' },
   qwen: { model: 'qwen-plus', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', apiKeyEnv: 'DASHSCOPE_API_KEY' },
   'qwen-intl': { model: 'qwen-plus', baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', apiKeyEnv: 'DASHSCOPE_API_KEY' },
   'qwen-us': { model: 'qwen-plus', baseUrl: 'https://dashscope-us.aliyuncs.com/compatible-mode/v1', apiKeyEnv: 'DASHSCOPE_API_KEY' },
@@ -253,7 +253,7 @@ export default function AgentSettingsModal({ onClose }: AgentSettingsModalProps)
               value={model}
               onChange={(event) => setModel(event.target.value)}
               className="w-full px-3 py-2 border border-gray-300 rounded-md"
-              placeholder="gpt-4o-mini / deepseek-chat / qwen2.5-coder"
+              placeholder="gpt-4o-mini / deepseek-v4-flash / qwen2.5-coder"
             />
           </label>
         </div>

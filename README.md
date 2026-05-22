@@ -83,13 +83,15 @@ pnpm dev
 3. 选择一个智能体，例如 `dev`。
 4. 把 `Provider` 从 `mock` 改成：
    - `openai`：模型填 `gpt-4o-mini`，在 `.env` 里配置 `OPENAI_API_KEY`
-   - `deepseek`：模型填 `deepseek-chat`，在 `.env` 里配置 `DEEPSEEK_API_KEY`
+   - `deepseek`：模型填 `deepseek-v4-flash` 或 `deepseek-v4-pro`，在 `.env` 里配置 `DEEPSEEK_API_KEY`
    - `qwen`：模型填 `qwen-plus`，在 `.env` 里配置 `DASHSCOPE_API_KEY`
    - `openai-compatible`：模型和 Base URL 按服务商填写
    - `ollama`：模型填本地模型名，例如 `qwen2.5-coder`，Base URL 用 `http://127.0.0.1:11434/v1`
 5. 保存后，新建一个包含该智能体的会话，在消息里 `@dev`，智能体会通过真实 provider 回复。
 
 建议优先用环境变量保存 API key；界面里直接填写也支持，但只适合本地开发。
+
+DeepSeek 兼容说明：OpenAI 格式使用 `https://api.deepseek.com`；Anthropic 格式地址是 `https://api.deepseek.com/anthropic`，当前 AgentHub 的真实 provider 调用链只接 OpenAI-compatible 格式。`deepseek-chat` 与 `deepseek-reasoner` 将于 2026/07/24 弃用，默认推荐使用 `deepseek-v4-flash`。
 
 ### 测试
 
