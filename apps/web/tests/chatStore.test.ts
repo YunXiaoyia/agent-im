@@ -12,6 +12,7 @@ describe('chatStore', () => {
       agents: [],
       typingAgents: {},
       streamChunks: {},
+      collaborations: {},
     });
   });
 
@@ -41,5 +42,32 @@ describe('chatStore', () => {
     useChatStore.getState().setTypingAgents('t1', [{ agentId: 'a1', agentName: 'PM' }]);
     expect(useChatStore.getState().typingAgents['t1']).toHaveLength(1);
     expect(useChatStore.getState().typingAgents['t1'][0].agentName).toBe('PM');
+  });
+
+  it('should upsert collaborations by thread', () => {
+    const collaboration = {
+      id: 'run1',
+      threadId: 't1',
+      initiatorId: 'u1',
+      callbackToId: 'u1',
+      question: 'Build dashboard',
+      context: null,
+      plan: 'plan',
+      dispatchStrategy: 'parallel',
+      triggerType: 'manual',
+      state: 'RUNNING',
+      errorMessage: null,
+      createdAt: new Date().toISOString(),
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+      participants: [],
+      conflicts: [],
+    };
+
+    useChatStore.getState().upsertCollaboration(collaboration);
+    useChatStore.getState().upsertCollaboration({ ...collaboration, state: 'COMPLETED' });
+
+    expect(useChatStore.getState().collaborations.t1).toHaveLength(1);
+    expect(useChatStore.getState().collaborations.t1[0].state).toBe('COMPLETED');
   });
 });

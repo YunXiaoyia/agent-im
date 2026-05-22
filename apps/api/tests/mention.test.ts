@@ -219,4 +219,103 @@ describe('Agent Mention Dispatch via REST', () => {
     const afterCount = await prisma.message.count({ where: { threadId } });
     expect(afterCount).toBeGreaterThan(beforeCount);
   });
+
+  it('should route task messages without explicit mentions to the PM member by default', async () => {
+    const aliceToken = await registerAndLogin(`alice_default_pm_${Date.now()}`);
+    const agents = await prisma.user.findMany({
+      where: { type: 'AGENT' },
+      include: { agentConfig: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const pmAgent = agents.find((agent) => agent.agentConfig?.role === 'PM');
+    const devAgent = agents.find((agent) => agent.agentConfig?.role === 'DEV');
+    if (!pmAgent || !devAgent) throw new Error('PM or DEV agent not found');
+
+    const createRes = await server.inject({
+      method: 'POST',
+      url: '/api/threads',
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: { type: 'GROUP', name: 'Default PM Test', memberIds: [pmAgent.id, devAgent.id] },
+    });
+    const threadId = JSON.parse(createRes.payload).thread.id;
+
+    const sendRes = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/messages`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: {
+        content: '请实现一个带登录状态的网页版工作台',
+        clientRequestId: `default-pm-${Date.now()}`,
+      },
+    });
+    expect(sendRes.statusCode).toBe(201);
+    const body = JSON.parse(sendRes.payload);
+    expect(body.message.mentions).toEqual([]);
+    expect(body.invocationIds).toHaveLength(1);
+
+    await waitForCondition(async () => {
+      const rows = await prisma.$queryRaw<Array<{ agentUserId: string; state: string }>>`
+        SELECT agentUserId, state
+        FROM agent_invocations
+        WHERE id = ${body.invocationIds[0]}
+      `;
+      return rows[0]?.state === 'COMPLETED';
+    }, 5000);
+
+    const invocationRows = await prisma.$queryRaw<Array<{ agentUserId: string }>>`
+      SELECT agentUserId
+      FROM agent_invocations
+      WHERE id = ${body.invocationIds[0]}
+    `;
+    expect(invocationRows[0].agentUserId).toBe(pmAgent.id);
+
+    const sourceMessageInvocations = await prisma.$queryRaw<Array<{ agentUserId: string }>>`
+      SELECT agentUserId
+      FROM agent_invocations
+      WHERE sourceMessageId = ${body.message.id}
+    `;
+    expect(sourceMessageInvocations.map((row) => row.agentUserId)).toEqual([pmAgent.id]);
+  });
+
+  it('should keep explicit point-to-point agent mentions out of the default PM route', async () => {
+    const aliceToken = await registerAndLogin(`alice_point_agent_${Date.now()}`);
+    const agents = await prisma.user.findMany({
+      where: { type: 'AGENT' },
+      include: { agentConfig: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const pmAgent = agents.find((agent) => agent.agentConfig?.role === 'PM');
+    const devAgent = agents.find((agent) => agent.agentConfig?.role === 'DEV');
+    if (!pmAgent || !devAgent) throw new Error('PM or DEV agent not found');
+
+    const createRes = await server.inject({
+      method: 'POST',
+      url: '/api/threads',
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: { type: 'GROUP', name: 'Point Agent Test', memberIds: [pmAgent.id, devAgent.id] },
+    });
+    const threadId = JSON.parse(createRes.payload).thread.id;
+
+    const sendRes = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/messages`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: {
+        content: `@${devAgent.username} 请只给实现建议`,
+        mentions: [devAgent.id],
+        clientRequestId: `point-agent-${Date.now()}`,
+      },
+    });
+    expect(sendRes.statusCode).toBe(201);
+    const body = JSON.parse(sendRes.payload);
+    expect(body.message.mentions).toEqual([devAgent.id]);
+    expect(body.invocationIds).toHaveLength(1);
+
+    const invocationRows = await prisma.$queryRaw<Array<{ agentUserId: string }>>`
+      SELECT agentUserId
+      FROM agent_invocations
+      WHERE id = ${body.invocationIds[0]}
+    `;
+    expect(invocationRows[0].agentUserId).toBe(devAgent.id);
+  });
 });

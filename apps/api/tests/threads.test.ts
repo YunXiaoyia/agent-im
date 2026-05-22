@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { app } from '../src/index';
+import { prisma } from '../src/prisma';
 
 const server = app;
 
@@ -97,6 +98,41 @@ describe('Thread API', () => {
     const body = JSON.parse(res.payload);
     expect(body.thread.type).toBe('GROUP');
     expect(body.thread.name).toBe('Test Group');
+  });
+
+  it('POST /api/threads - should include the requested default PM in task group members', async () => {
+    const pmAgent = await prisma.user.findFirst({
+      where: { type: 'AGENT', agentConfig: { is: { role: 'PM' } } },
+      include: { agentConfig: true },
+    });
+    if (!pmAgent) throw new Error('PM agent not found');
+
+    const res = await server.inject({
+      method: 'POST',
+      url: '/api/threads',
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: { type: 'GROUP', name: 'Task Group', memberIds: [bobId], defaultPmId: pmAgent.id },
+    });
+    expect(res.statusCode).toBe(201);
+    const body = JSON.parse(res.payload);
+    expect(body.thread.members.map((member: any) => member.userId)).toEqual(expect.arrayContaining([bobId, pmAgent.id]));
+  });
+
+  it('POST /api/threads - should reject non-PM defaultPmId', async () => {
+    const devAgent = await prisma.user.findFirst({
+      where: { type: 'AGENT', agentConfig: { is: { role: 'DEV' } } },
+      include: { agentConfig: true },
+    });
+    if (!devAgent) throw new Error('DEV agent not found');
+
+    const res = await server.inject({
+      method: 'POST',
+      url: '/api/threads',
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: { type: 'GROUP', name: 'Bad Task Group', memberIds: [bobId], defaultPmId: devAgent.id },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(JSON.parse(res.payload).error).toContain('defaultPmId');
   });
 
   it('GET /api/threads - should list threads for current user', async () => {

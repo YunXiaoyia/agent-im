@@ -1,4 +1,4 @@
-import { useEffect, useRef, memo } from 'react';
+import { useEffect, useMemo, useRef, useState, memo } from 'react';
 import { ArtifactSummary, useChatStore } from '../store/chatStore';
 
 function formatTime(iso: string) {
@@ -147,6 +147,9 @@ export default function MessageList({ onOpenArtifact }: { onOpenArtifact?: (arti
   const streamChunks = useChatStore((state) => state.streamChunks);
   const currentThread = useChatStore((state) => state.currentThread);
   const typingAgents = useChatStore((state) => state.typingAgents);
+  const agents = useChatStore((state) => state.agents);
+  const collaborationsByThread = useChatStore((state) => state.collaborations);
+  const [showWorkLog, setShowWorkLog] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
@@ -170,10 +173,28 @@ export default function MessageList({ onOpenArtifact }: { onOpenArtifact?: (arti
   }
 
   const currentTyping = typingAgents[currentThread.id] || [];
+  const currentCollaborations = collaborationsByThread[currentThread.id] || [];
+  const pmMember = currentThread.members.find((member) => {
+    const agent = agents.find((item) => item.id === member.userId);
+    return agent?.config?.role === 'PM';
+  });
+  const visibleMessages = useMemo(() => {
+    if (showWorkLog || !pmMember) {
+      return messages;
+    }
+
+    return messages.filter((message) => {
+      if (message.sender.type !== 'AGENT') {
+        return true;
+      }
+      return message.senderId === pmMember.userId;
+    });
+  }, [messages, pmMember?.userId, showWorkLog]);
+  const hiddenWorkLogCount = Math.max(0, messages.length - visibleMessages.length);
 
   // Group messages for date dividers
   const messageGroups: { date: string; messages: typeof messages }[] = [];
-  messages.forEach((msg) => {
+  visibleMessages.forEach((msg) => {
     const dateKey = formatDateDivider(msg.createdAt);
     const lastGroup = messageGroups[messageGroups.length - 1];
     if (lastGroup && lastGroup.date === dateKey) {
@@ -197,12 +218,58 @@ export default function MessageList({ onOpenArtifact }: { onOpenArtifact?: (arti
                 {currentThread.name || currentThread.members.map((m) => m.user.nickname || m.user.username).join(', ')}
               </h2>
               <div className="text-[10px] text-[#646a73] font-medium mt-0.5">
-                {currentThread.type === 'DIRECT' ? '私聊' : '群聊'} · {currentThread.members.length} 人
+                {pmMember ? 'PM 主线程' : currentThread.type === 'DIRECT' ? '私聊' : '群聊'} · {currentThread.members.length} 人
               </div>
             </div>
           </div>
+          {pmMember && (
+            <button
+              type="button"
+              onClick={() => setShowWorkLog((value) => !value)}
+              className="text-[11px] font-semibold text-[#3370ff] border border-[#3370ff]/20 bg-[#e8f3ff]/60 hover:bg-[#e8f3ff] rounded-lg px-3 py-1.5 transition-colors"
+            >
+              {showWorkLog ? '收起工作记录' : `查看工作记录${hiddenWorkLogCount > 0 ? ` · ${hiddenWorkLogCount}` : ''}`}
+            </button>
+          )}
         </div>
       </div>
+
+      {pmMember && (
+        <div className="px-6 py-2 bg-white/60 border-b border-[#dee0e3]/60 flex-shrink-0">
+          <div className="max-w-4xl mx-auto w-full flex items-center justify-between gap-3 text-[11px] text-[#646a73]">
+            <span className="truncate">
+              {pmMember.user.nickname || pmMember.user.username} · 默认 PM 主线程
+            </span>
+            <span className="flex-shrink-0">
+              {currentCollaborations.length > 0
+                ? `协作 ${currentCollaborations[0].state} · ${currentCollaborations[0].participants.length} 个子任务`
+                : '暂无协作 run'}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {showWorkLog && currentCollaborations.length > 0 && (
+        <div className="px-6 py-3 bg-[#f8fbff] border-b border-[#dee0e3]/60 flex-shrink-0">
+          <div className="max-w-4xl mx-auto w-full grid gap-2">
+            {currentCollaborations.slice(0, 3).map((run) => (
+              <div key={run.id} className="border border-[#dee0e3]/80 bg-white rounded-lg px-3 py-2">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-[#1f2329] truncate">{run.question}</div>
+                    <div className="text-[10px] text-[#646a73] mt-1 truncate">
+                      {run.participants.map((participant) => `${participant.targetUser.nickname || participant.targetUser.username}:${participant.state}`).join(' · ')}
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-bold text-[#3370ff] bg-[#e8f3ff] rounded px-2 py-1 flex-shrink-0">
+                    {run.state}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Messages */}
       <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-6 py-5 custom-scrollbar" data-testid="message-list">

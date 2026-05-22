@@ -20,6 +20,7 @@ export default function ChatPage() {
     currentThread,
     setThreads,
     setMessages,
+    setCollaborations,
     setOnlineUsers,
     setUsers,
     setAgents,
@@ -70,8 +71,12 @@ export default function ChatPage() {
   useEffect(() => {
     if (currentThread) {
       joinThread(currentThread.id);
-      threadApi.messages(currentThread.id).then((res) => {
-        setMessages(res.data.messages || []);
+      Promise.all([
+        threadApi.messages(currentThread.id),
+        threadApi.collaborations(currentThread.id),
+      ]).then(([messagesRes, collaborationsRes]) => {
+        setMessages(messagesRes.data.messages || []);
+        setCollaborations(currentThread.id, collaborationsRes.data.collaborations || []);
       });
     }
     return () => {

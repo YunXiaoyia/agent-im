@@ -19,6 +19,13 @@ export default function NewThreadModal({ onClose, onCreated }: Props) {
   const agents = useChatStore((state) => state.agents);
 
   const allUsers = uniqueUsersById([...users, ...agents]).filter((user) => user.id !== currentUser?.id);
+  const defaultPm = agents.find((agent) => agent.config?.role === 'PM');
+  const hasSelectedAgent = selectedIds.some((id) => allUsers.find((user) => user.id === id)?.type === 'AGENT');
+  const shouldUseTaskThread = type === 'GROUP' || hasSelectedAgent;
+  const finalMemberIds =
+    shouldUseTaskThread && defaultPm && !selectedIds.includes(defaultPm.id)
+      ? [...selectedIds, defaultPm.id]
+      : selectedIds;
 
   const toggleUser = (id: string) => {
     setSelectedIds((prev) =>
@@ -31,9 +38,10 @@ export default function NewThreadModal({ onClose, onCreated }: Props) {
     setLoading(true);
     try {
       await threadApi.create({
-        type,
-        name: type === 'GROUP' ? name || undefined : undefined,
-        memberIds: selectedIds,
+        type: shouldUseTaskThread ? 'GROUP' : type,
+        name: shouldUseTaskThread ? name || undefined : undefined,
+        memberIds: finalMemberIds,
+        defaultPmId: shouldUseTaskThread ? defaultPm?.id : undefined,
       });
       onCreated();
       onClose();
@@ -90,7 +98,7 @@ export default function NewThreadModal({ onClose, onCreated }: Props) {
           </div>
         </div>
 
-        {type === 'GROUP' && (
+        {shouldUseTaskThread && (
           <div className="mb-5">
             <label className="block text-xs font-semibold text-[#646a73] mb-2">群聊名称</label>
             <input
@@ -103,11 +111,19 @@ export default function NewThreadModal({ onClose, onCreated }: Props) {
           </div>
         )}
 
+        {shouldUseTaskThread && defaultPm && (
+          <div className="mb-5 rounded-xl border border-[#dee0e3]/80 bg-[#f8fbff] px-3 py-2.5">
+            <div className="text-xs font-semibold text-[#1f2329]">{defaultPm.nickname || defaultPm.username}</div>
+            <div className="mt-1 text-[10px] leading-relaxed text-[#646a73]">默认 PM · 主线程接收</div>
+          </div>
+        )}
+
         <div className="mb-6">
           <label className="block text-xs font-semibold text-[#646a73] mb-2">选择成员</label>
           <div className="max-h-48 overflow-y-auto border border-[#dee0e3]/80 rounded-xl p-2 space-y-1 custom-scrollbar">
             {allUsers.map((user) => {
               const displayName = user.nickname || user.username;
+              const isDefaultPm = shouldUseTaskThread && defaultPm?.id === user.id;
               return (
                 <label
                   key={user.id}
@@ -126,6 +142,11 @@ export default function NewThreadModal({ onClose, onCreated }: Props) {
                       {user.type === 'AGENT' ? '🤖' : displayName.charAt(0).toUpperCase()}
                     </div>
                     <span className="text-xs font-medium truncate">{displayName}</span>
+                    {isDefaultPm && (
+                      <span className="text-[9px] bg-blue-50 text-[#3370ff] px-1.5 py-0.5 rounded font-semibold flex-shrink-0">
+                        默认 PM
+                      </span>
+                    )}
                     {user.type === 'AGENT' && (
                       <span className="text-[9px] bg-purple-50 text-purple-600 px-1.5 py-0.5 rounded font-semibold flex-shrink-0">
                         智能体
@@ -134,8 +155,9 @@ export default function NewThreadModal({ onClose, onCreated }: Props) {
                   </div>
                   <input
                     type="checkbox"
-                    checked={selectedIds.includes(user.id)}
+                    checked={selectedIds.includes(user.id) || isDefaultPm}
                     onChange={() => toggleUser(user.id)}
+                    disabled={isDefaultPm}
                     className="w-4 h-4 rounded text-[#3370ff] border-[#dee0e3] focus:ring-[#3370ff] cursor-pointer transition-all"
                     aria-label={displayName}
                   />

@@ -38,6 +38,51 @@ export interface Message {
   createdAt: string;
 }
 
+export interface CollaborationParticipant {
+  id: string;
+  collaborationId: string;
+  targetUserId: string;
+  role: string | null;
+  taskTitle: string | null;
+  taskPrompt: string | null;
+  priority: string;
+  dependsOn: string[];
+  state: string;
+  errorMessage: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  targetUser: User;
+}
+
+export interface CollaborationRun {
+  id: string;
+  threadId: string;
+  initiatorId: string;
+  callbackToId: string;
+  question: string;
+  context: string | null;
+  plan: string | null;
+  dispatchStrategy: string;
+  triggerType: string;
+  state: string;
+  errorMessage: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  participants: CollaborationParticipant[];
+  conflicts: Array<{
+    id: string;
+    type: string;
+    subjectKey: string;
+    state: string;
+    participantIds: string[];
+    details: string | null;
+    createdAt: string;
+    resolvedAt: string | null;
+  }>;
+}
+
 export interface ArtifactSummary {
   id: string;
   threadId: string;
@@ -92,6 +137,7 @@ interface ChatState {
   agents: Agent[];
   typingAgents: Record<string, { agentId: string; agentName: string }[]>;
   streamChunks: Record<string, string>;
+  collaborations: Record<string, CollaborationRun[]>;
   setThreads: (threads: Thread[]) => void;
   updateThread: (thread: Thread) => void;
   removeThread: (threadId: string) => void;
@@ -107,6 +153,8 @@ interface ChatState {
   upsertMessage: (message: Message) => void;
   clearStreamChunk: (messageId: string) => void;
   removeMessage: (messageId: string) => void;
+  setCollaborations: (threadId: string, collaborations: CollaborationRun[]) => void;
+  upsertCollaboration: (collaboration: CollaborationRun) => void;
 }
 
 export interface Agent {
@@ -139,6 +187,7 @@ export const useChatStore = create<ChatState>((set) => ({
   agents: [],
   typingAgents: {},
   streamChunks: {},
+  collaborations: {},
   setThreads: (threads) => set({ threads }),
   updateThread: (thread) =>
     set((state) => ({
@@ -193,4 +242,23 @@ export const useChatStore = create<ChatState>((set) => ({
     set((state) => ({
       messages: state.messages.filter((message) => message.id !== messageId),
     })),
+  setCollaborations: (threadId, collaborations) =>
+    set((state) => ({
+      collaborations: {
+        ...state.collaborations,
+        [threadId]: collaborations,
+      },
+    })),
+  upsertCollaboration: (collaboration) =>
+    set((state) => {
+      const list = state.collaborations[collaboration.threadId] || [];
+      const index = list.findIndex((item) => item.id === collaboration.id);
+      const next = index === -1 ? [collaboration, ...list] : list.map((item) => (item.id === collaboration.id ? collaboration : item));
+      return {
+        collaborations: {
+          ...state.collaborations,
+          [collaboration.threadId]: next,
+        },
+      };
+    }),
 }));

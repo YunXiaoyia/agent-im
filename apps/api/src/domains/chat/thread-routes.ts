@@ -51,20 +51,28 @@ export async function threadRoutes(app: FastifyInstance) {
   // Create thread
   app.post('/', { preHandler: [(app as any).authenticate] }, async (request, reply) => {
     const userId = (request as any).user.userId;
-    const { type, name, memberIds } = request.body as any;
+    const { type, name, memberIds, defaultPmId } = request.body as any;
 
     if (!type || !['DIRECT', 'GROUP'].includes(type)) {
       return reply.status(400).send({ error: 'Invalid thread type' });
     }
 
-    const allMemberIds = Array.from(new Set([userId, ...(memberIds || [])]));
+    const requestedMemberIds = Array.isArray(memberIds) ? memberIds : [];
+    const allMemberIds = Array.from(new Set([userId, ...requestedMemberIds, ...(defaultPmId ? [defaultPmId] : [])]));
     const existingUsers = await prisma.user.findMany({
       where: { id: { in: allMemberIds } },
-      select: { id: true },
+      include: { agentConfig: true },
     });
 
     if (existingUsers.length !== allMemberIds.length) {
       return reply.status(400).send({ error: 'One or more memberIds are invalid' });
+    }
+
+    if (defaultPmId) {
+      const pmUser = existingUsers.find((user) => user.id === defaultPmId);
+      if (!pmUser || pmUser.type !== 'AGENT' || pmUser.agentConfig?.role !== 'PM') {
+        return reply.status(400).send({ error: 'defaultPmId must be a PM agent' });
+      }
     }
 
     // For DIRECT threads, ensure exactly 2 members and no existing direct thread

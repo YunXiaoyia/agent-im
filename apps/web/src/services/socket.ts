@@ -167,6 +167,10 @@ export function connectSocket() {
     }
   });
 
+  socket.on('collaboration:update', ({ collaboration }) => {
+    useChatStore.getState().upsertCollaboration(collaboration);
+  });
+
   socket.on('error', ({ code, message }) => {
     console.error('[Socket] error', code, message);
   });

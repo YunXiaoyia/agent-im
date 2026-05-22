@@ -246,6 +246,27 @@ async function fetchAgentSkills(agentUserId: string): Promise<SkillDTO[]> {
   }));
 }
 
+async function resolveDefaultPmTarget(threadId: string): Promise<string | null> {
+  const pmAgent = await prisma.user.findFirst({
+    where: {
+      type: 'AGENT',
+      memberships: {
+        some: {
+          threadId,
+        },
+      },
+      agentConfig: {
+        is: {
+          role: 'PM',
+        },
+      },
+    },
+    select: { id: true },
+  });
+
+  return pmAgent?.id ?? null;
+}
+
 async function ensureInvocationPlaceholder(invocationId: string, threadId: string, agentUserId: string) {
   const invocation = await findInvocationById(invocationId);
   if (!invocation) {
@@ -952,13 +973,15 @@ export async function sendUserMessage(input: SendUserMessageInput): Promise<Send
 export async function dispatchAgents(context: DispatchContext): Promise<DispatchResult> {
   const { threadId, senderId, sourceMessageId, mentions, origin } = context;
   const io = getSocketServer();
+  const defaultPmTarget = mentions.length > 0 ? null : await resolveDefaultPmTarget(threadId);
+  const targetMentions = mentions.length > 0 ? mentions : defaultPmTarget ? [defaultPmTarget] : [];
   const result: DispatchResult = {
     dispatchedAgentIds: [],
     invocationIds: [],
     skippedAgents: [],
   };
 
-  if (!mentions || mentions.length === 0) {
+  if (!targetMentions || targetMentions.length === 0) {
     return result;
   }
 
@@ -973,7 +996,7 @@ export async function dispatchAgents(context: DispatchContext): Promise<Dispatch
 
   const memberIds = new Set(thread.members.map((member) => member.userId));
 
-  for (const agentUserId of mentions) {
+  for (const agentUserId of targetMentions) {
     const agentUser = await prisma.user.findUnique({ where: { id: agentUserId } });
     if (!agentUser || agentUser.type !== 'AGENT') {
       result.skippedAgents.push({ agentUserId, reason: 'not-agent' });

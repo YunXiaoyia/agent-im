@@ -42,13 +42,14 @@ export const userApi = {
 export const threadApi = {
   list: () => api.get('/threads'),
   get: (id: string) => api.get(`/threads/${id}`),
-  create: (data: { type: string; name?: string; memberIds: string[] }) => api.post('/threads', data),
+  create: (data: { type: string; name?: string; memberIds: string[]; defaultPmId?: string }) => api.post('/threads', data),
   update: (id: string, data: { name?: string }) => api.patch(`/threads/${id}`, data),
   remove: (id: string) => api.delete(`/threads/${id}`),
   messages: (id: string, params?: { cursor?: string; limit?: number }) =>
     api.get(`/threads/${id}/messages`, { params }),
   sendMessage: (id: string, data: { content: string; mentions?: string[] }) =>
     api.post(`/threads/${id}/messages`, data),
+  collaborations: (id: string) => api.get(`/threads/${id}/collaborations`),
 };
 
 export const artifactApi = {
