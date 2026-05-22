@@ -200,11 +200,36 @@ function serializeMessage(message: MessageDTO): string {
   return `${sender}: ${message.content}`;
 }
 
+function serializeHandoffDigest(context: ChatContext): string | null {
+  const digest = context.handoffDigest;
+  if (!digest) {
+    return null;
+  }
+
+  const artifactRefs =
+    digest.artifactRefs.length > 0
+      ? digest.artifactRefs.map((artifact) => `${artifact.kind}:${artifact.title}#v${artifact.version}`).join(', ')
+      : 'none';
+  return [
+    'Handoff digest:',
+    `Summary: ${digest.summary}`,
+    `Task goal: ${digest.taskGoal}`,
+    `Completed conclusions: ${digest.completedConclusions.join('; ') || 'none'}`,
+    `Open questions: ${digest.openQuestions.join('; ') || 'none'}`,
+    `Artifact refs: ${artifactRefs}`,
+    `Role constraints: ${digest.roleConstraints.join('; ') || 'none'}`,
+  ].join('\n');
+}
+
 function toAnthropicMessages(context: ChatContext) {
-  return context.messages.slice(-20).map((message) => ({
-    role: message.sender.type === 'AGENT' ? 'assistant' : 'user',
-    content: serializeMessage(message),
-  }));
+  const handoffDigest = serializeHandoffDigest(context);
+  return [
+    ...(handoffDigest ? [{ role: 'user', content: handoffDigest }] : []),
+    ...context.messages.slice(-20).map((message) => ({
+      role: message.sender.type === 'AGENT' ? 'assistant' : 'user',
+      content: serializeMessage(message),
+    })),
+  ];
 }
 
 function parseContentBlock(block: unknown): string {

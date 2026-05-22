@@ -40,6 +40,7 @@ type InvocationDbRow = {
   id: string;
   agentUserId: string;
   sourceMessageId: string;
+  providerSessionId: string | null;
   parentInvocationId: string | null;
   rootInvocationId: string;
   depth: number;
@@ -48,11 +49,13 @@ type InvocationDbRow = {
   errorMessageId: string | null;
   canceledById: string | null;
   threadId: string;
+  handoffDigest: string | null;
+  resultDigest: string | null;
 };
 
 async function getInvocationsForThread(threadId: string): Promise<InvocationDbRow[]> {
   return prisma.$queryRaw<InvocationDbRow[]>`
-    SELECT id, agentUserId, sourceMessageId, parentInvocationId, rootInvocationId, depth, state, placeholderMessageId, errorMessageId, canceledById, threadId
+    SELECT id, agentUserId, sourceMessageId, providerSessionId, parentInvocationId, rootInvocationId, depth, state, placeholderMessageId, errorMessageId, canceledById, threadId, handoffDigest, resultDigest
     FROM agent_invocations
     WHERE threadId = ${threadId}
     ORDER BY createdAt ASC

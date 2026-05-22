@@ -9,6 +9,8 @@ export type InvocationRow = {
   collaborationId: string | null;
   parentInvocationId: string | null;
   rootInvocationId: string;
+  handoffDigest: string | null;
+  resultDigest: string | null;
   depth: number;
   origin: string;
   state: string;
@@ -55,7 +57,7 @@ export async function insertInvocationRow(input: InvocationRow): Promise<void> {
   await prisma.$executeRaw`
     INSERT INTO agent_invocations (
       id, threadId, agentUserId, sourceMessageId, providerSessionId, collaborationId, parentInvocationId, rootInvocationId,
-      depth, origin, state, placeholderMessageId, errorMessageId, triggerUserId, canceledById,
+      handoffDigest, resultDigest, depth, origin, state, placeholderMessageId, errorMessageId, triggerUserId, canceledById,
       idempotencyKey, errorMessage, createdAt, startedAt, finishedAt
     )
     VALUES (
@@ -67,6 +69,8 @@ export async function insertInvocationRow(input: InvocationRow): Promise<void> {
       ${input.collaborationId},
       ${input.parentInvocationId},
       ${input.rootInvocationId},
+      ${input.handoffDigest},
+      ${input.resultDigest},
       ${input.depth},
       ${input.origin},
       ${input.state},
@@ -85,7 +89,7 @@ export async function insertInvocationRow(input: InvocationRow): Promise<void> {
 
 export async function updateInvocationRow(
   invocationId: string,
-  input: Partial<Pick<InvocationRow, 'state' | 'placeholderMessageId' | 'errorMessageId' | 'triggerUserId' | 'canceledById' | 'errorMessage' | 'startedAt' | 'finishedAt' | 'rootInvocationId' | 'depth' | 'origin'>>,
+  input: Partial<Pick<InvocationRow, 'state' | 'placeholderMessageId' | 'errorMessageId' | 'triggerUserId' | 'canceledById' | 'errorMessage' | 'handoffDigest' | 'resultDigest' | 'startedAt' | 'finishedAt' | 'rootInvocationId' | 'depth' | 'origin'>>,
 ): Promise<void> {
   await prisma.$executeRaw`
     UPDATE agent_invocations
@@ -96,6 +100,8 @@ export async function updateInvocationRow(
       triggerUserId = COALESCE(${input.triggerUserId}, triggerUserId),
       canceledById = COALESCE(${input.canceledById}, canceledById),
       errorMessage = COALESCE(${input.errorMessage}, errorMessage),
+      handoffDigest = COALESCE(${input.handoffDigest}, handoffDigest),
+      resultDigest = COALESCE(${input.resultDigest}, resultDigest),
       startedAt = COALESCE(${input.startedAt}, startedAt),
       finishedAt = COALESCE(${input.finishedAt}, finishedAt),
       rootInvocationId = COALESCE(${input.rootInvocationId}, rootInvocationId),

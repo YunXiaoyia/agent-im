@@ -8,6 +8,7 @@ export type CollaborationRunRow = {
   question: string;
   context: string | null;
   plan: string | null;
+  handoffDigest: string | null;
   dispatchStrategy: string;
   triggerType: string;
   searchEvidenceRefs: string | null;
@@ -33,6 +34,8 @@ export type CollaborationParticipantRow = {
   taskPrompt: string | null;
   priority: string;
   dependsOn: string | null;
+  handoffDigest: string | null;
+  resultDigest: string | null;
   state: string;
   errorMessage: string | null;
   createdAt: Date;
@@ -86,7 +89,7 @@ export async function listCollaborationRunsByThread(threadId: string): Promise<C
 export async function insertCollaborationRun(input: CollaborationRunRow): Promise<void> {
   await prisma.$executeRaw`
     INSERT INTO collaboration_runs (
-      id, threadId, initiatorId, callbackToId, question, context, plan, dispatchStrategy, triggerType,
+      id, threadId, initiatorId, callbackToId, question, context, plan, handoffDigest, dispatchStrategy, triggerType,
       searchEvidenceRefs, overrideReason, idempotencyKey, timeoutMs, state, errorMessage,
       canceledById, createdAt, startedAt, finishedAt, canceledAt, updatedAt
     ) VALUES (
@@ -97,6 +100,7 @@ export async function insertCollaborationRun(input: CollaborationRunRow): Promis
       ${input.question},
       ${input.context},
       ${input.plan},
+      ${input.handoffDigest},
       ${input.dispatchStrategy},
       ${input.triggerType},
       ${input.searchEvidenceRefs},
@@ -128,6 +132,7 @@ export async function updateCollaborationRun(
       | 'canceledAt'
       | 'context'
       | 'plan'
+      | 'handoffDigest'
       | 'dispatchStrategy'
       | 'searchEvidenceRefs'
       | 'overrideReason'
@@ -146,6 +151,7 @@ export async function updateCollaborationRun(
       canceledAt = COALESCE(${input.canceledAt}, canceledAt),
       context = COALESCE(${input.context}, context),
       plan = COALESCE(${input.plan}, plan),
+      handoffDigest = COALESCE(${input.handoffDigest}, handoffDigest),
       dispatchStrategy = COALESCE(${input.dispatchStrategy}, dispatchStrategy),
       searchEvidenceRefs = COALESCE(${input.searchEvidenceRefs}, searchEvidenceRefs),
       overrideReason = COALESCE(${input.overrideReason}, overrideReason),
@@ -188,7 +194,7 @@ export async function insertCollaborationParticipant(input: CollaborationPartici
   await prisma.$executeRaw`
     INSERT INTO collaboration_participants (
       id, collaborationId, targetUserId, invocationId, role, taskTitle, taskPrompt, priority, dependsOn,
-      state, errorMessage, createdAt, startedAt, finishedAt
+      handoffDigest, resultDigest, state, errorMessage, createdAt, startedAt, finishedAt
     ) VALUES (
       ${input.id},
       ${input.collaborationId},
@@ -199,6 +205,8 @@ export async function insertCollaborationParticipant(input: CollaborationPartici
       ${input.taskPrompt},
       ${input.priority},
       ${input.dependsOn},
+      ${input.handoffDigest},
+      ${input.resultDigest},
       ${input.state},
       ${input.errorMessage},
       ${input.createdAt},
@@ -213,7 +221,18 @@ export async function updateCollaborationParticipant(
   input: Partial<
     Pick<
       CollaborationParticipantRow,
-      'invocationId' | 'role' | 'taskTitle' | 'taskPrompt' | 'priority' | 'dependsOn' | 'state' | 'errorMessage' | 'startedAt' | 'finishedAt'
+      | 'invocationId'
+      | 'role'
+      | 'taskTitle'
+      | 'taskPrompt'
+      | 'priority'
+      | 'dependsOn'
+      | 'handoffDigest'
+      | 'resultDigest'
+      | 'state'
+      | 'errorMessage'
+      | 'startedAt'
+      | 'finishedAt'
     >
   >
 ): Promise<void> {
@@ -226,6 +245,8 @@ export async function updateCollaborationParticipant(
       taskPrompt = COALESCE(${input.taskPrompt}, taskPrompt),
       priority = COALESCE(${input.priority}, priority),
       dependsOn = COALESCE(${input.dependsOn}, dependsOn),
+      handoffDigest = COALESCE(${input.handoffDigest}, handoffDigest),
+      resultDigest = COALESCE(${input.resultDigest}, resultDigest),
       state = COALESCE(${input.state}, state),
       errorMessage = COALESCE(${input.errorMessage}, errorMessage),
       startedAt = COALESCE(${input.startedAt}, startedAt),

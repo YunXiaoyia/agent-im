@@ -38,6 +38,7 @@ async function waitForCondition(predicate: () => Promise<boolean> | boolean, tim
 
 class ControlledAgentService implements AgentService {
   private status: AgentStatus = { state: 'idle' };
+  public contexts: ChatContext[] = [];
 
   constructor(
     private readonly options: {
@@ -50,6 +51,7 @@ class ControlledAgentService implements AgentService {
 
   async *invoke(context: ChatContext): AsyncIterable<AgentMessage> {
     this.status = { state: 'busy' };
+    this.contexts.push(context);
     try {
       if (this.options.waitUntilAbort) {
         while (!context.abortSignal?.aborted) {
@@ -396,6 +398,127 @@ describe('TT-13 Collaboration orchestration', () => {
     expect(qa.state).toBe('SKIPPED');
     expect(qa.errorMessage).toContain(devAgent.id);
     expect(body.collaboration.errorMessage).toContain('partial or failed');
+  });
+
+  it('should build handoff digest, inject it into child agent context, and roll result digest back to the run', async () => {
+    const agents = await prisma.user.findMany({
+      where: { type: 'AGENT' },
+      include: { agentConfig: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const devAgent = agents.find((agent) => agent.agentConfig?.role === 'DEV');
+    if (!devAgent) throw new Error('DEV agent not found');
+
+    const devService = new ControlledAgentService({
+      text: [
+        '已完成结论：保留登录页 artifact 并继续实现表单状态。',
+        '未决问题：需要 PM 确认登录失败文案。',
+        '```artifact document title="登录交接说明"',
+        '# 登录交接说明',
+        '- 复用前序原型。',
+        '```',
+      ].join('\n'),
+      delayMs: 20,
+    });
+    agentRegistry.register(devAgent.id, devService);
+
+    const threadId = await createThreadWithMembers([devAgent.id]);
+    const systemUser = await prisma.user.findFirst({ where: { type: 'SYSTEM' } });
+    if (!systemUser) throw new Error('SYSTEM user not found');
+    const previousMessage = await prisma.message.create({
+      data: {
+        threadId,
+        senderId: devAgent.id,
+        content: [
+          '前序 Agent 已给出登录页原型。',
+          '```artifact document title="登录页原型"',
+          '# 登录页原型',
+          '用户输入用户名和密码。',
+          '```',
+        ].join('\n'),
+        type: 'TEXT',
+      },
+      include: { sender: true },
+    });
+    const { syncArtifactsForMessage } = await import('../src/services/artifacts');
+    await syncArtifactsForMessage({
+      threadId,
+      messageId: previousMessage.id,
+      createdById: devAgent.id,
+      content: previousMessage.content,
+    });
+    await prisma.message.create({
+      data: {
+        threadId,
+        senderId: systemUser.id,
+        content: 'PM 决策：登录页优先支持桌面浏览器。',
+        type: 'SYSTEM',
+      },
+    });
+
+    const res = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/collaborations`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: {
+        targets: [devAgent.id],
+        question: '继续开发登录页',
+        context: '用户已经要求不要重复背景，沿用前序登录原型。',
+        callbackTo: aliceId,
+        triggerType: 'manual',
+        taskMetadata: {
+          [devAgent.id]: {
+            taskTitle: '续接开发登录页',
+            taskPrompt: '基于已有登录页原型继续实现表单状态并列出未决问题。',
+            priority: 'HIGH',
+          },
+        },
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    const { collaboration } = JSON.parse(res.payload);
+    expect(collaboration.handoffDigest.summary).toContain('继续开发登录页');
+    expect(collaboration.handoffDigest.artifactRefs.some((artifact: any) => artifact.title === '登录页原型')).toBe(true);
+    expect(collaboration.participants[0].handoffDigest.taskGoal).toContain('已有登录页原型');
+    expect(collaboration.participants[0].handoffDigest.roleConstraints).toEqual(expect.arrayContaining(['以 DEV 角色回答']));
+
+    await waitForCondition(async () => {
+      const latest = await server.inject({
+        method: 'GET',
+        url: `/api/collaborations/${collaboration.id}`,
+        headers: { authorization: `Bearer ${aliceToken}` },
+      });
+      const body = JSON.parse(latest.payload);
+      return body.collaboration.state === 'COMPLETED';
+    }, 10000);
+
+    expect(devService.contexts[0].handoffDigest?.summary).toContain('登录页原型');
+    expect(devService.contexts[0].handoffDigest?.artifactRefs.some((artifact) => artifact.title === '登录页原型')).toBe(true);
+    expect(devService.contexts[0].sourceMessageId).toBe(collaboration.participants[0].invocation.sourceMessageId);
+    expect(devService.contexts[0].providerSessionId).toBe(collaboration.participants[0].invocation.providerSessionId);
+
+    const latest = await server.inject({
+      method: 'GET',
+      url: `/api/collaborations/${collaboration.id}`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+    });
+    const body = JSON.parse(latest.payload);
+    const participant = body.collaboration.participants[0];
+    expect(participant.resultDigest.summary).toContain('保留登录页 artifact');
+    expect(participant.resultDigest.openQuestions).toContain('需要 PM 确认登录失败文案。');
+    expect(participant.invocation.resultDigest.summary).toContain('保留登录页 artifact');
+    expect(body.collaboration.handoffDigest.completedConclusions.join('\n')).toContain('保留登录页 artifact');
+    expect(body.collaboration.handoffDigest.artifactRefs.some((artifact: any) => artifact.title === '登录交接说明')).toBe(true);
+
+    const invocationRows = await prisma.$queryRaw<Array<{ sourceMessageId: string; providerSessionId: string | null; handoffDigest: string | null; resultDigest: string | null }>>`
+      SELECT sourceMessageId, providerSessionId, handoffDigest, resultDigest
+      FROM agent_invocations
+      WHERE id = ${participant.invocation.id}
+    `;
+    expect(invocationRows[0].sourceMessageId).toBe(collaboration.participants[0].invocation.sourceMessageId);
+    expect(invocationRows[0].providerSessionId).toBe(collaboration.participants[0].invocation.providerSessionId);
+    expect(JSON.parse(invocationRows[0].handoffDigest || '{}').taskTitle).toBe('续接开发登录页');
+    expect(JSON.parse(invocationRows[0].resultDigest || '{}').openQuestions).toContain('需要 PM 确认登录失败文案。');
   });
 
   it('should reject invalid task dependency graphs before dispatching', async () => {

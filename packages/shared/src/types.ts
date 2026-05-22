@@ -284,6 +284,55 @@ export interface ExternalAgentProviderContract {
   };
 }
 
+export interface HandoffArtifactReference {
+  artifactId: string;
+  messageId: string;
+  kind: ArtifactKind | string;
+  title: string;
+  version: number;
+  versionId: string;
+  sourceMessageId: string | null;
+}
+
+export interface AgentResultDigest {
+  invocationId: string;
+  agentUserId: string;
+  participantId?: string | null;
+  collaborationId?: string | null;
+  sourceMessageId: string;
+  providerSessionId: string | null;
+  parentInvocationId: string | null;
+  rootInvocationId: string;
+  summary: string;
+  completedConclusions: string[];
+  openQuestions: string[];
+  artifactRefs: HandoffArtifactReference[];
+  generatedAt: string;
+}
+
+export interface AgentHandoffDigest {
+  summary: string;
+  taskGoal: string;
+  completedConclusions: string[];
+  openQuestions: string[];
+  artifactRefs: HandoffArtifactReference[];
+  roleConstraints: string[];
+  sourceMessageId: string;
+  invocationId?: string;
+  providerSessionId?: string | null;
+  parentInvocationId?: string | null;
+  rootInvocationId?: string | null;
+  collaborationId?: string | null;
+  participantId?: string | null;
+  taskTitle?: string | null;
+  taskPrompt?: string | null;
+  targetAgentId?: string | null;
+  callbackToId?: string | null;
+  triggerUserId?: string | null;
+  context?: string | null;
+  generatedAt: string;
+}
+
 export interface ChatContext {
   threadId: string;
   messages: MessageDTO[];
@@ -294,6 +343,7 @@ export interface ChatContext {
   providerSessionId?: string;
   depth: number;
   skills?: SkillDTO[];
+  handoffDigest?: AgentHandoffDigest | null;
   abortSignal?: InvocationSignalLike;
 }
 
@@ -327,6 +377,8 @@ export interface AgentInvocationDTO {
   triggerUserId: string | null;
   canceledById: string | null;
   errorMessage: string | null;
+  handoffDigest: AgentHandoffDigest | null;
+  resultDigest: AgentResultDigest | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -343,6 +395,8 @@ export interface CollaborationParticipantDTO {
   dependsOn: string[];
   state: CollaborationParticipantState;
   errorMessage: string | null;
+  handoffDigest: AgentHandoffDigest | null;
+  resultDigest: AgentResultDigest | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -379,6 +433,7 @@ export interface CollaborationRunDTO {
   question: string;
   context: string | null;
   plan: string | null;
+  handoffDigest: AgentHandoffDigest | null;
   dispatchStrategy: 'parallel';
   triggerType: CollaborationTriggerType;
   searchEvidenceRefs: string[];

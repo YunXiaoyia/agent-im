@@ -1,6 +1,26 @@
-import { AgentInvocationDTO, AgentInvocationOrigin, AgentInvocationState, MessageDTO } from '@agent-im/shared';
+import {
+  AgentInvocationDTO,
+  AgentInvocationOrigin,
+  AgentInvocationState,
+  MessageDTO,
+  type AgentHandoffDigest,
+  type AgentResultDigest,
+} from '@agent-im/shared';
 import { prisma } from '../prisma';
 import { type ArtifactSummaryDTO } from '@agent-im/shared';
+
+function parseJsonObject<T>(value: string | null | undefined): T | null {
+  if (!value) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as T) : null;
+  } catch {
+    return null;
+  }
+}
 
 export function buildMessageDto(message: {
   id: string;
@@ -57,6 +77,8 @@ export function buildInvocationDto(invocation: {
   triggerUserId: string | null;
   canceledById: string | null;
   errorMessage: string | null;
+  handoffDigest?: string | null;
+  resultDigest?: string | null;
   createdAt: Date;
   startedAt: Date | null;
   finishedAt: Date | null;
@@ -78,6 +100,8 @@ export function buildInvocationDto(invocation: {
     triggerUserId: invocation.triggerUserId,
     canceledById: invocation.canceledById,
     errorMessage: invocation.errorMessage,
+    handoffDigest: parseJsonObject<AgentHandoffDigest>(invocation.handoffDigest),
+    resultDigest: parseJsonObject<AgentResultDigest>(invocation.resultDigest),
     createdAt: invocation.createdAt.toISOString(),
     startedAt: invocation.startedAt?.toISOString() ?? null,
     finishedAt: invocation.finishedAt?.toISOString() ?? null,

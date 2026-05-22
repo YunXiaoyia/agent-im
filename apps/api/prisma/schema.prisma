@@ -183,6 +183,8 @@ model AgentInvocation {
   collaborationId      String?
   parentInvocationId   String?
   rootInvocationId     String
+  handoffDigest        String?
+  resultDigest         String?
   depth                Int      @default(0)
   origin               String
   state                String   @default("PENDING")
@@ -224,6 +226,7 @@ model CollaborationRun {
   question           String
   context            String?
   plan               String?
+  handoffDigest      String?
   dispatchStrategy   String   @default("parallel")
   triggerType        String
   searchEvidenceRefs String?
@@ -263,6 +266,8 @@ model CollaborationParticipant {
   taskPrompt      String?
   priority        String   @default("NORMAL")
   dependsOn       String?
+  handoffDigest   String?
+  resultDigest    String?
   state           String   @default("PENDING")
   errorMessage    String?
   createdAt       DateTime @default(now())

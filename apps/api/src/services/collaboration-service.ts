@@ -11,6 +11,8 @@ import {
   CollaborationTriggerType,
   type CollaborationRunDTO,
   type CollaborationTriggerType as CollaborationTriggerTypeType,
+  type AgentHandoffDigest,
+  type AgentResultDigest,
 } from '@agent-im/shared';
 import { prisma } from '../prisma';
 import { createAuditLog } from './audit-log';
@@ -37,7 +39,7 @@ import {
   updateCollaborationParticipant,
   updateCollaborationRun,
 } from './collaboration-repo';
-import { findInvocationById } from './invocation-repo';
+import { findInvocationById, updateInvocationRow } from './invocation-repo';
 
 type ParticipantWithUser = {
   id: string;
@@ -49,6 +51,8 @@ type ParticipantWithUser = {
   taskPrompt: string | null;
   priority: string;
   dependsOn: string | null;
+  handoffDigest: string | null;
+  resultDigest: string | null;
   state: string;
   errorMessage: string | null;
   createdAt: Date;
@@ -73,6 +77,7 @@ type CollaborationRow = {
   question: string;
   context: string | null;
   plan: string | null;
+  handoffDigest: string | null;
   dispatchStrategy: string;
   triggerType: string;
   searchEvidenceRefs: string | null;
@@ -154,6 +159,12 @@ type PlannedCollaborationTask = {
   dependsOn: string[];
 };
 
+type AgentOutputSummary = {
+  summary: string;
+  completedConclusions: string[];
+  openQuestions: string[];
+};
+
 function createCollaborationError(message: string, statusCode = 400, code = 'BAD_REQUEST') {
   const error = new Error(message) as Error & { statusCode?: number; code?: string };
   error.statusCode = statusCode;
@@ -188,6 +199,31 @@ function parseJsonArray(value: string | null | undefined): string[] {
   } catch {
     return [];
   }
+}
+
+function parseJsonObject<T>(value: string | null | undefined): T | null {
+  if (!value) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+function summarizeText(content: string, maxLength = 320): string {
+  const normalized = content.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= maxLength) {
+    return normalized;
+  }
+  return `${normalized.slice(0, maxLength - 1)}…`;
+}
+
+function uniqueStrings(values: Array<string | null | undefined>, limit = 8): string[] {
+  return Array.from(new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)))).slice(0, limit);
 }
 
 function normalizePriority(value: DispatchTaskMetadata['priority'] | undefined, role: string | null): CollaborationTaskPriority {
@@ -296,6 +332,163 @@ function buildPlan(question: string, tasks: PlannedCollaborationTask[]): string 
   ].join('\n');
 }
 
+async function buildBaseHandoffDigest(input: {
+  runId: string;
+  threadId: string;
+  question: string;
+  context?: string | null;
+  plan: string;
+  sourceMessageId: string;
+  callbackToId: string;
+  triggerUserId: string;
+}): Promise<AgentHandoffDigest> {
+  type ArtifactRefRow = {
+    id: string;
+    messageId: string;
+    kind: string;
+    title: string;
+    versionId: string;
+    version: number;
+    sourceMessageId: string | null;
+  };
+  const previousAgentMessages = await prisma.message.findMany({
+    where: {
+      threadId: input.threadId,
+      sender: { type: 'AGENT' },
+    },
+    include: { sender: true },
+    orderBy: { createdAt: 'desc' },
+    take: 6,
+  });
+  const artifactRows = await prisma.$queryRaw<ArtifactRefRow[]>`
+    SELECT
+      a.id,
+      a.messageId,
+      a.kind,
+      a.title,
+      av.id AS versionId,
+      av.version,
+      av.sourceMessageId
+    FROM artifacts a
+    JOIN artifact_versions av ON av.artifactId = a.id
+    WHERE a.threadId = ${input.threadId}
+      AND av.version = (
+        SELECT MAX(inner_av.version)
+        FROM artifact_versions inner_av
+        WHERE inner_av.artifactId = a.id
+      )
+    ORDER BY a.createdAt DESC
+    LIMIT 8
+  `;
+  const completedConclusions = uniqueStrings(
+    previousAgentMessages
+      .reverse()
+      .map((message) => `${message.sender.nickname || message.sender.username}: ${summarizeText(message.content, 180)}`),
+    6
+  );
+
+  return {
+    summary: [
+      `需求摘要：${summarizeText(input.question, 240)}`,
+      input.context ? `补充上下文：${summarizeText(input.context, 240)}` : null,
+      `PM 计划：${summarizeText(input.plan, 420)}`,
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    taskGoal: input.question,
+    completedConclusions,
+    openQuestions: ['请各 Agent 补齐本角色视角下的未决问题、风险和下一步。'],
+    artifactRefs: artifactRows.map((artifact) => ({
+      artifactId: artifact.id,
+      messageId: artifact.messageId,
+      kind: artifact.kind,
+      title: artifact.title,
+      version: artifact.version,
+      versionId: artifact.versionId,
+      sourceMessageId: artifact.sourceMessageId,
+    })),
+    roleConstraints: ['遵循本次 PM 协同计划', '保留 sourceMessageId / invocationId / providerSessionId 追踪链', '输出可回流给 PM 汇总的结论'],
+    sourceMessageId: input.sourceMessageId,
+    collaborationId: input.runId,
+    callbackToId: input.callbackToId,
+    triggerUserId: input.triggerUserId,
+    context: input.context || null,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+function buildParticipantHandoffDigest(input: {
+  baseDigest: AgentHandoffDigest;
+  participantId: string;
+  targetAgentId: string;
+  task: PlannedCollaborationTask;
+  invocationId: string;
+  providerSessionId: string | null;
+  rootInvocationId: string;
+  dependsOn: string[];
+}): AgentHandoffDigest {
+  return {
+    ...input.baseDigest,
+    summary: [
+      input.baseDigest.summary,
+      `当前子任务：${input.task.taskTitle}（${input.task.role || 'AGENT'}，优先级 ${input.task.priority}）`,
+      `子任务说明：${input.task.taskPrompt}`,
+      input.dependsOn.length > 0 ? `依赖 Agent：${input.dependsOn.join(', ')}` : '依赖 Agent：无',
+    ].join('\n'),
+    taskGoal: input.task.taskPrompt,
+    roleConstraints: uniqueStrings(
+      [
+        ...input.baseDigest.roleConstraints,
+        input.task.role ? `以 ${input.task.role} 角色回答` : '按当前 Agent 角色回答',
+        `子任务标题：${input.task.taskTitle}`,
+      ],
+      10
+    ),
+    invocationId: input.invocationId,
+    providerSessionId: input.providerSessionId,
+    parentInvocationId: null,
+    rootInvocationId: input.rootInvocationId,
+    participantId: input.participantId,
+    taskTitle: input.task.taskTitle,
+    taskPrompt: input.task.taskPrompt,
+    targetAgentId: input.targetAgentId,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+function extractLineValues(content: string, labels: string[]): string[] {
+  const values: string[] = [];
+  for (const line of content.split(/\r?\n/)) {
+    const trimmed = line.trim().replace(/^[-*]\s*/, '');
+    for (const label of labels) {
+      if (trimmed.startsWith(label)) {
+        const value = trimmed.slice(label.length).replace(/^[:：]\s*/, '').trim();
+        if (value) {
+          values.push(value);
+        }
+      }
+    }
+  }
+  return values;
+}
+
+function summarizeAgentOutput(content: string): AgentOutputSummary {
+  const explicitConclusions = extractLineValues(content, ['已完成结论', '结论', '完成项', 'Done', 'Conclusion']);
+  const explicitQuestions = extractLineValues(content, ['未决问题', '问题', 'Open questions', 'Open Question', 'TODO']);
+  const bulletConclusions = content
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => /^[-*]\s+/.test(line) && !/问题|风险|TODO|Open/i.test(line))
+    .map((line) => line.replace(/^[-*]\s+/, ''))
+    .slice(0, 4);
+
+  return {
+    summary: summarizeText(content, 420),
+    completedConclusions: uniqueStrings([...explicitConclusions, ...bulletConclusions, summarizeText(content, 220)], 6),
+    openQuestions: uniqueStrings(explicitQuestions, 6),
+  };
+}
+
 function extractSignalMatches(text: string, pattern: RegExp): string[] {
   const matches = new Set<string>();
   let match: RegExpExecArray | null;
@@ -330,6 +523,8 @@ function normalizeInvocation(invocation: any) {
     triggerUserId: invocation.triggerUserId,
     canceledById: invocation.canceledById,
     errorMessage: invocation.errorMessage,
+    handoffDigest: parseJsonObject<AgentHandoffDigest>(invocation.handoffDigest),
+    resultDigest: parseJsonObject<AgentResultDigest>(invocation.resultDigest),
     createdAt: invocation.createdAt.toISOString(),
     startedAt: invocation.startedAt?.toISOString() ?? null,
     finishedAt: invocation.finishedAt?.toISOString() ?? null,
@@ -345,6 +540,7 @@ function toDto(run: CollaborationRow): CollaborationRunDTO {
     question: run.question,
     context: run.context,
     plan: run.plan,
+    handoffDigest: parseJsonObject<AgentHandoffDigest>(run.handoffDigest),
     dispatchStrategy: 'parallel',
     triggerType: run.triggerType as CollaborationTriggerType,
     searchEvidenceRefs: run.searchEvidenceRefs ? JSON.parse(run.searchEvidenceRefs) : [],
@@ -369,6 +565,8 @@ function toDto(run: CollaborationRow): CollaborationRunDTO {
       dependsOn: parseJsonArray(participant.dependsOn),
       state: participant.state as CollaborationParticipantState,
       errorMessage: participant.errorMessage,
+      handoffDigest: parseJsonObject<AgentHandoffDigest>(participant.handoffDigest),
+      resultDigest: parseJsonObject<AgentResultDigest>(participant.resultDigest),
       createdAt: participant.createdAt.toISOString(),
       startedAt: participant.startedAt?.toISOString() ?? null,
       finishedAt: participant.finishedAt?.toISOString() ?? null,
@@ -554,6 +752,51 @@ async function detectConflicts(run: CollaborationRow): Promise<number> {
   return createdCount;
 }
 
+async function collectParticipantResultDigests(run: CollaborationRow): Promise<AgentResultDigest[]> {
+  const digests: AgentResultDigest[] = [];
+  for (const participant of run.participants) {
+    const digest =
+      parseJsonObject<AgentResultDigest>(participant.resultDigest) ||
+      (participant.invocation?.resultDigest ?? null);
+    if (digest) {
+      digests.push(digest);
+    }
+  }
+  return digests;
+}
+
+async function buildParentContextDigest(run: CollaborationRow): Promise<AgentHandoffDigest> {
+  const resultDigests = await collectParticipantResultDigests(run);
+  const artifactRefs = resultDigests.flatMap((digest) => digest.artifactRefs);
+  const artifactRefsByKey = new Map(artifactRefs.map((artifact) => [`${artifact.artifactId}:${artifact.versionId}`, artifact]));
+  const completedConclusions = uniqueStrings(
+    resultDigests.flatMap((digest) => [
+      `${digest.agentUserId}: ${digest.summary}`,
+      ...digest.completedConclusions.map((item) => `${digest.agentUserId}: ${item}`),
+    ]),
+    12
+  );
+  const openQuestions = uniqueStrings(resultDigests.flatMap((digest) => digest.openQuestions), 10);
+
+  return {
+    summary: [
+      `协作回流：${run.question}`,
+      `子任务结果：${resultDigests.map((digest) => `${digest.agentUserId}: ${summarizeText(digest.summary, 120)}`).join('；') || '暂无完成结果'}`,
+    ].join('\n'),
+    taskGoal: run.question,
+    completedConclusions,
+    openQuestions,
+    artifactRefs: Array.from(artifactRefsByKey.values()),
+    roleConstraints: ['PM 可基于该回流摘要继续追问、补派任务或合并交付', '保留原 invocation trace，不重写 sourceMessageId/providerSessionId'],
+    sourceMessageId: run.participants.find((participant) => participant.invocation?.sourceMessageId)?.invocation?.sourceMessageId || run.id,
+    collaborationId: run.id,
+    callbackToId: run.callbackToId,
+    triggerUserId: run.initiatorId,
+    context: run.context,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
 async function settleCollaboration(collaborationId: string): Promise<CollaborationRunDTO | null> {
   await markBlockedDependents(collaborationId);
   await startReadyParticipants(collaborationId);
@@ -601,9 +844,11 @@ async function settleCollaboration(collaborationId: string): Promise<Collaborati
           : hasFailure
             ? CollaborationRunState.FAILED
             : CollaborationRunState.FAILED;
+  const parentDigest = await buildParentContextDigest(refreshed);
 
   await updateCollaborationRun(collaborationId, {
     state: nextState,
+    handoffDigest: JSON.stringify(parentDigest),
     finishedAt: new Date(),
     errorMessage:
       nextState === CollaborationRunState.COMPLETED
@@ -627,11 +872,14 @@ async function settleCollaboration(collaborationId: string): Promise<Collaborati
   const summary = updated.participants
     .map((participant) => `${participant.targetUser.nickname || participant.targetUser.username}: ${participant.state}`)
     .join('; ');
+  const resultSummary = parentDigest.completedConclusions.length > 0
+    ? `; digest: ${parentDigest.completedConclusions.slice(0, 3).join(' | ')}`
+    : '';
   const conflictSummary =
     updated.conflicts.length > 0
       ? `; conflicts: ${updated.conflicts.map((conflict) => `${conflict.type}:${conflict.subjectKey}`).join(', ')}`
       : '';
-  await createSystemMessage(updated.threadId, `Collaboration ${nextState}: ${summary}${conflictSummary}`);
+  await createSystemMessage(updated.threadId, `Collaboration ${nextState}: ${summary}${resultSummary}${conflictSummary}`);
 
   return toDto(updated);
 }
@@ -669,8 +917,54 @@ async function finishFromInvocation(invocationId: string): Promise<void> {
           ? CollaborationParticipantState.CANCELED
           : CollaborationParticipantState.FAILED;
 
+  let resultDigest: AgentResultDigest | null = null;
+  if (invocation.state === AgentInvocationState.COMPLETED && invocation.placeholderMessageId) {
+    const outputMessage = await prisma.message.findUnique({
+      where: { id: invocation.placeholderMessageId },
+      include: {
+        artifacts: {
+          include: { versions: true },
+        },
+      },
+    });
+    if (outputMessage) {
+      const summary = summarizeAgentOutput(outputMessage.content);
+      resultDigest = {
+        invocationId: invocation.id,
+        agentUserId: invocation.agentUserId,
+        participantId: participant.id,
+        collaborationId: invocation.collaborationId,
+        sourceMessageId: invocation.sourceMessageId,
+        providerSessionId: invocation.providerSessionId,
+        parentInvocationId: invocation.parentInvocationId,
+        rootInvocationId: invocation.rootInvocationId,
+        ...summary,
+        artifactRefs: outputMessage.artifacts.flatMap((artifact) => {
+          const latest = [...artifact.versions].sort((left, right) => right.version - left.version)[0];
+          return latest
+            ? [{
+                artifactId: artifact.id,
+                messageId: artifact.messageId,
+                kind: artifact.kind,
+                title: artifact.title,
+                version: latest.version,
+                versionId: latest.id,
+                sourceMessageId: latest.sourceMessageId,
+              }]
+            : [];
+        }),
+        generatedAt: new Date().toISOString(),
+      };
+      await updateInvocationRow(invocationId, { resultDigest: JSON.stringify(resultDigest) });
+    }
+  }
+
   await persistParticipantState(participant.id, nextState, invocation.errorMessage);
-  const updated = await settleCollaboration(invocation.collaborationId);
+  if (resultDigest) {
+    await updateCollaborationParticipant(participant.id, { resultDigest: JSON.stringify(resultDigest) });
+  }
+  const refreshedInvocation = resultDigest ? await getInvocation(invocationId) : invocation;
+  const updated = await settleCollaboration(refreshedInvocation?.collaborationId || invocation.collaborationId);
   if (updated) {
     emitCollaborationUpdate(updated);
   }
@@ -763,6 +1057,16 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
   const anchorMessage = await createSystemMessage(input.threadId, `Collaboration request: ${input.question}`);
 
   const runId = randomUUID();
+  const baseHandoffDigest = await buildBaseHandoffDigest({
+    runId,
+    threadId: input.threadId,
+    question: input.question,
+    context: input.context || null,
+    plan,
+    sourceMessageId: anchorMessage.message.id,
+    callbackToId: input.callbackTo,
+    triggerUserId: input.initiatorId,
+  });
   await insertCollaborationRun({
     id: runId,
     threadId: input.threadId,
@@ -771,6 +1075,7 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
     question: input.question,
     context: input.context || null,
     plan,
+    handoffDigest: JSON.stringify(baseHandoffDigest),
     dispatchStrategy: 'parallel',
     triggerType: input.triggerType,
     searchEvidenceRefs: searchEvidenceRefs.length > 0 ? JSON.stringify(searchEvidenceRefs) : null,
@@ -799,6 +1104,8 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
       taskPrompt: task.taskPrompt,
       priority: task.priority,
       dependsOn: task.dependsOn.length > 0 ? JSON.stringify(task.dependsOn) : null,
+      handoffDigest: null,
+      resultDigest: null,
       state: CollaborationParticipantState.PENDING,
       errorMessage: null,
       createdAt: new Date(),
@@ -815,9 +1122,23 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
       depth: 0,
       origin: AgentInvocationOrigin.COLLABORATION,
     });
+    const participantHandoffDigest = buildParticipantHandoffDigest({
+      baseDigest: baseHandoffDigest,
+      participantId,
+      targetAgentId: targetUserId,
+      task,
+      invocationId: invocation.invocation.id,
+      providerSessionId: invocation.invocation.providerSessionId,
+      rootInvocationId: invocation.invocation.rootInvocationId,
+      dependsOn: task.dependsOn,
+    });
 
     await updateCollaborationParticipant(participantId, {
       invocationId: invocation.invocation.id,
+      handoffDigest: JSON.stringify(participantHandoffDigest),
+    });
+    await updateInvocationRow(invocation.invocation.id, {
+      handoffDigest: JSON.stringify(participantHandoffDigest),
     });
   }
 
@@ -861,9 +1182,11 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
           : hasFailure
             ? CollaborationRunState.FAILED
             : CollaborationRunState.TIMED_OUT;
+      const parentDigest = await buildParentContextDigest(latestWithConflicts);
 
       await updateCollaborationRun(runId, {
         state: nextState,
+        handoffDigest: JSON.stringify(parentDigest),
         finishedAt: new Date(),
         canceledAt: new Date(),
         errorMessage:

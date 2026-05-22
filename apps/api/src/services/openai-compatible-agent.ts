@@ -186,8 +186,30 @@ function serializeMessage(message: MessageDTO): string {
   return `${sender}: ${message.content}`;
 }
 
+function serializeHandoffDigest(context: ChatContext): string | null {
+  const digest = context.handoffDigest;
+  if (!digest) {
+    return null;
+  }
+
+  const artifactRefs =
+    digest.artifactRefs.length > 0
+      ? digest.artifactRefs.map((artifact) => `${artifact.kind}:${artifact.title}#v${artifact.version}`).join(', ')
+      : 'none';
+  return [
+    'Handoff digest:',
+    `Summary: ${digest.summary}`,
+    `Task goal: ${digest.taskGoal}`,
+    `Completed conclusions: ${digest.completedConclusions.join('; ') || 'none'}`,
+    `Open questions: ${digest.openQuestions.join('; ') || 'none'}`,
+    `Artifact refs: ${artifactRefs}`,
+    `Role constraints: ${digest.roleConstraints.join('; ') || 'none'}`,
+  ].join('\n');
+}
+
 function toChatMessages(config: AgentRuntimeAdapterConfig, context: ChatContext) {
   const systemPrompt = config.systemPrompt || rolePrompt(config.role, config.agentName, config.skills);
+  const handoffDigest = serializeHandoffDigest(context);
   const recentMessages = context.messages.slice(-20).map((message) => ({
     role: message.sender.type === 'AGENT' ? 'assistant' : 'user',
     content: serializeMessage(message),
@@ -195,6 +217,7 @@ function toChatMessages(config: AgentRuntimeAdapterConfig, context: ChatContext)
 
   return [
     { role: 'system', content: systemPrompt },
+    ...(handoffDigest ? [{ role: 'system', content: handoffDigest }] : []),
     ...recentMessages,
   ];
 }

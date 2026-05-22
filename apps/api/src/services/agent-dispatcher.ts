@@ -3,7 +3,9 @@ import {
   AgentInvocationOrigin,
   AgentInvocationState,
   type AgentInvocationDTO,
+  type AgentHandoffDigest,
   type CollaborationTaskMetadata,
+  type HandoffArtifactReference,
   type MessageDTO,
   type SkillDTO,
 } from '@agent-im/shared';
@@ -103,6 +105,93 @@ function isTerminalState(state: string): state is InvocationTerminalState {
     AgentInvocationState.TIMED_OUT,
     AgentInvocationState.CANCELED,
   ].includes(state as InvocationTerminalState);
+}
+
+function parseJsonObject<T>(value: string | null | undefined): T | null {
+  if (!value) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+function summarizeText(content: string, maxLength = 320): string {
+  const normalized = content.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= maxLength) {
+    return normalized;
+  }
+  return `${normalized.slice(0, maxLength - 1)}…`;
+}
+
+function uniqueStrings(values: Array<string | null | undefined>): string[] {
+  return Array.from(new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value))));
+}
+
+function buildMessageArtifactRefs(messages: MessageDTO[]): HandoffArtifactReference[] {
+  const refs: HandoffArtifactReference[] = [];
+  const seen = new Set<string>();
+
+  for (const message of messages) {
+    for (const artifact of message.artifacts || []) {
+      const key = `${artifact.id}:${artifact.latestVersion.id}`;
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      refs.push({
+        artifactId: artifact.id,
+        messageId: artifact.messageId,
+        kind: artifact.kind,
+        title: artifact.title,
+        version: artifact.latestVersion.version,
+        versionId: artifact.latestVersion.id,
+        sourceMessageId: artifact.latestVersion.sourceMessageId,
+      });
+    }
+  }
+
+  return refs;
+}
+
+function buildThreadHandoffDigest(input: {
+  invocation: InvocationRow;
+  sourceMessage: NonNullable<Awaited<ReturnType<typeof getMessageWithSenderById>>>;
+  contextMessages: MessageDTO[];
+}): AgentHandoffDigest {
+  const recentMessages = input.contextMessages.filter((message) => message.id !== input.invocation.sourceMessageId).slice(-8);
+  const recentSummary = recentMessages
+    .map((message) => `${message.sender.nickname || message.sender.username}: ${summarizeText(message.content, 120)}`)
+    .join('\n');
+  const directGoal = summarizeText(input.sourceMessage.content, 240);
+  const completedConclusions = uniqueStrings(
+    recentMessages
+      .filter((message) => message.sender.type === 'AGENT' && message.content.trim())
+      .slice(-4)
+      .map((message) => `${message.sender.nickname || message.sender.username}: ${summarizeText(message.content, 180)}`)
+  );
+  const artifactRefs = buildMessageArtifactRefs(input.contextMessages).slice(-8);
+
+  return {
+    summary: recentSummary ? `前序上下文：\n${recentSummary}` : `当前任务：${directGoal}`,
+    taskGoal: directGoal,
+    completedConclusions,
+    openQuestions: [],
+    artifactRefs,
+    roleConstraints: [],
+    sourceMessageId: input.invocation.sourceMessageId,
+    invocationId: input.invocation.id,
+    providerSessionId: input.invocation.providerSessionId,
+    parentInvocationId: input.invocation.parentInvocationId,
+    rootInvocationId: input.invocation.rootInvocationId,
+    collaborationId: input.invocation.collaborationId,
+    triggerUserId: input.invocation.triggerUserId,
+    generatedAt: new Date().toISOString(),
+  };
 }
 
 function emitInvocationUpdate(io: SocketServerEmitter | null, invocation: AgentInvocationDTO) {
@@ -375,6 +464,8 @@ export async function createInvocationRecord(input: {
     canceledById: null,
     idempotencyKey,
     errorMessage: null,
+    handoffDigest: null,
+    resultDigest: null,
     createdAt,
     startedAt: null,
     finishedAt: null,
@@ -564,6 +655,13 @@ export async function dispatchSingleInvocation(invocationId: string) {
     .filter((member: NonNullable<typeof thread>['members'][number]) => member.user.type === 'AGENT')
     .map((member: NonNullable<typeof thread>['members'][number]) => member.userId);
   const contextMessages = await fetchThreadMessageContext(invocation.threadId);
+  const handoffDigest =
+    parseJsonObject<AgentHandoffDigest>(invocation.handoffDigest) ||
+    buildThreadHandoffDigest({
+      invocation,
+      sourceMessage,
+      contextMessages,
+    });
   const skills = await fetchAgentSkills(invocation.agentUserId);
   const { placeholder, dto: placeholderDto } = await ensureInvocationPlaceholder(
     invocation.id,
@@ -619,6 +717,7 @@ export async function dispatchSingleInvocation(invocationId: string) {
       providerSessionId: invocation.providerSessionId ?? undefined,
       depth: invocation.depth,
       skills,
+      handoffDigest,
       abortSignal: controller.signal,
     })) {
       if (controller.signal.aborted) {
