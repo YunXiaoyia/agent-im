@@ -124,6 +124,7 @@ function normalizeInvocation(invocation: any) {
     threadId: invocation.threadId,
     agentUserId: invocation.agentUserId,
     sourceMessageId: invocation.sourceMessageId,
+    providerSessionId: invocation.providerSessionId ?? null,
     collaborationId: invocation.collaborationId ?? null,
     parentInvocationId: invocation.parentInvocationId,
     rootInvocationId: invocation.rootInvocationId,

@@ -10,6 +10,7 @@ import {
   SkillDTO,
 } from '@agent-im/shared';
 import { MockAgentService } from './mock-agent';
+import { AnthropicCompatibleProviderAdapter } from './anthropic-compatible-agent';
 import { OpenAICompatibleProviderAdapter } from './openai-compatible-agent';
 
 export type AgentRuntimeKind = AgentRuntimeMetadata['runtime'];
@@ -49,6 +50,7 @@ const DEFAULT_EXTERNAL_CAPABILITIES: AgentRuntimeCapabilities = {
   safety: true,
   collaboration: true,
   models: [],
+  protocol: 'external',
 };
 
 export function getMockRuntimeCapabilities(models: string[] = ['mock']): AgentRuntimeCapabilities {
@@ -62,6 +64,7 @@ export function getMockRuntimeCapabilities(models: string[] = ['mock']): AgentRu
     safety: true,
     collaboration: false,
     models,
+    protocol: 'mock',
   };
 }
 
@@ -284,6 +287,7 @@ export class AgentRuntimeRegistry {
           safety: false,
           collaboration: false,
           models: [],
+          protocol: 'unregistered',
         },
       };
     }
@@ -412,6 +416,14 @@ agentRuntimeRegistry.registerAdapter(
 );
 agentRuntimeRegistry.registerAdapter(new OpenAICompatibleProviderAdapter('openai-compatible'));
 agentRuntimeRegistry.registerAdapter(
+  new AnthropicCompatibleProviderAdapter('anthropic', {
+    baseUrl: 'https://api.anthropic.com/v1',
+    apiKeyEnv: ['ANTHROPIC_API_KEY'],
+    models: ['claude-3-5-haiku-latest', 'claude-3-5-sonnet-latest'],
+  })
+);
+agentRuntimeRegistry.registerAdapter(new AnthropicCompatibleProviderAdapter('anthropic-compatible'));
+agentRuntimeRegistry.registerAdapter(
   new OpenAICompatibleProviderAdapter('deepseek', {
     baseUrl: 'https://api.deepseek.com',
     apiKeyEnv: ['DEEPSEEK_API_KEY'],
@@ -530,6 +542,7 @@ export function createUnavailableAgentRuntime(config: AgentRuntimeAdapterConfig,
         safety: false,
         collaboration: false,
         models: [],
+        protocol: 'unavailable',
       },
     },
   };

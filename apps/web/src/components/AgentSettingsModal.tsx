@@ -10,6 +10,8 @@ const providerOptions = [
   { value: 'mock', label: 'Mock' },
   { value: 'openai', label: 'OpenAI' },
   { value: 'openai-compatible', label: 'OpenAI Compatible' },
+  { value: 'anthropic', label: 'Anthropic' },
+  { value: 'anthropic-compatible', label: 'Anthropic Compatible' },
   { value: 'deepseek', label: 'DeepSeek' },
   { value: 'qwen', label: '通义千问 北京' },
   { value: 'qwen-intl', label: '通义千问 新加坡' },
@@ -27,6 +29,7 @@ const providerOptions = [
 
 const providerDefaults: Record<string, { model: string; baseUrl?: string; apiKeyEnv?: string }> = {
   openai: { model: 'gpt-4o-mini', baseUrl: 'https://api.openai.com/v1', apiKeyEnv: 'OPENAI_API_KEY' },
+  anthropic: { model: 'claude-3-5-haiku-latest', baseUrl: 'https://api.anthropic.com/v1', apiKeyEnv: 'ANTHROPIC_API_KEY' },
   deepseek: { model: 'deepseek-v4-flash', baseUrl: 'https://api.deepseek.com', apiKeyEnv: 'DEEPSEEK_API_KEY' },
   qwen: { model: 'qwen-plus', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', apiKeyEnv: 'DASHSCOPE_API_KEY' },
   'qwen-intl': { model: 'qwen-plus', baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', apiKeyEnv: 'DASHSCOPE_API_KEY' },

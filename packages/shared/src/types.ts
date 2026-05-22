@@ -161,6 +161,7 @@ export interface AgentRuntimeCapabilities {
   safety: boolean;
   collaboration: boolean;
   models: string[];
+  protocol?: string;
 }
 
 export interface AgentRuntimeHealth {
@@ -236,6 +237,7 @@ export interface AgentInvocationDTO {
   threadId: string;
   agentUserId: string;
   sourceMessageId: string;
+  providerSessionId: string | null;
   collaborationId: string | null;
   parentInvocationId: string | null;
   rootInvocationId: string;

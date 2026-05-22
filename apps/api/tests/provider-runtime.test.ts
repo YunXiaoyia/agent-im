@@ -58,6 +58,7 @@ class ProbeAgentService implements AgentService {
     try {
       expect(context.invocationId).toBeDefined();
       expect(context.sourceMessageId).toBeDefined();
+      expect(context.providerSessionId).toMatch(/^ps_[a-f0-9]{24}$/);
       if (context.abortSignal?.aborted) {
         return;
       }
@@ -87,6 +88,7 @@ class ProbeProviderAdapter implements AgentProviderAdapter {
     safety: true,
     collaboration: true,
     models: ['probe-model'],
+    protocol: 'probe',
   };
 
   create(config: AgentRuntimeAdapterConfig) {
@@ -303,6 +305,10 @@ describe('TT-12 Provider runtime selection, fallback, and health', () => {
       where: { threadId, senderId: agent.id, content: { contains: 'real-provider:unit-model' } },
     });
     expect(agentMessage).not.toBeNull();
+    const invocationRows = await prisma.$queryRaw<Array<{ providerSessionId: string | null; sourceMessageId: string }>>`
+      SELECT providerSessionId, sourceMessageId FROM agent_invocations WHERE id = ${invocationIds[0]}
+    `;
+    expect(invocationRows[0]?.providerSessionId).toMatch(/^ps_[a-f0-9]{24}$/);
     expect(fetchMock).toHaveBeenCalledWith(
       'http://provider.test/v1/chat/completions',
       expect.objectContaining({
@@ -312,6 +318,114 @@ describe('TT-12 Provider runtime selection, fallback, and health', () => {
     );
     expect(requestBody.model).toBe('unit-model');
     expect(requestBody.stream).toBe(false);
+    expect(requestBody.metadata).toEqual(
+      expect.objectContaining({
+        thread_id: threadId,
+        invocation_id: invocationIds[0],
+        source_message_id: invocationRows[0].sourceMessageId,
+        provider_session_id: invocationRows[0].providerSessionId,
+      })
+    );
+  });
+
+  it('invokes an Anthropic-compatible provider through the same thread dispatch with a distinct protocol contract', async () => {
+    let requestedUrl = '';
+    let requestBody: any = null;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      requestedUrl = String(input);
+      requestBody = JSON.parse(String(init?.body));
+      return new Response(
+        JSON.stringify({
+          content: [{ type: 'text', text: `anthropic-provider:${requestBody.model}` }],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    });
+
+    const createRes = await server.inject({
+      method: 'POST',
+      url: '/api/agents',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        username: `provider_anthropic_${Date.now()}`,
+        role: 'DEV',
+        provider: 'anthropic-compatible',
+        model: 'claude-unit-model',
+        parameters: {
+          baseUrl: 'http://anthropic.test/v1',
+          apiKey: 'anthropic-unit-key',
+          stream: false,
+          version: '2023-06-01',
+        },
+      },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const { agent } = JSON.parse(createRes.payload);
+
+    const runtime = agentRegistry.getRuntime(agent.id);
+    expect(runtime?.adapterId).toBe('anthropic-compatible-anthropic-compatible');
+    expect(runtime?.capabilities.protocol).toBe('anthropic-messages');
+
+    const threadRes = await server.inject({
+      method: 'POST',
+      url: '/api/threads',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { type: 'GROUP', name: `anthropic-compatible-${Date.now()}`, memberIds: [agent.id] },
+    });
+    expect(threadRes.statusCode).toBe(201);
+    const threadId = JSON.parse(threadRes.payload).thread.id as string;
+
+    const sendRes = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/messages`,
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        content: `please work @${agent.username}`,
+        mentions: [agent.id],
+        clientRequestId: `anthropic-compatible-${Date.now()}`,
+      },
+    });
+    expect(sendRes.statusCode).toBe(201);
+    const { invocationIds } = JSON.parse(sendRes.payload);
+
+    await waitForCondition(async () => {
+      const rows = await prisma.$queryRaw<Array<{ state: string }>>`
+        SELECT state FROM agent_invocations WHERE id = ${invocationIds[0]}
+      `;
+      return rows[0]?.state === 'COMPLETED';
+    });
+
+    const invocationRows = await prisma.$queryRaw<Array<{ providerSessionId: string | null; sourceMessageId: string }>>`
+      SELECT providerSessionId, sourceMessageId FROM agent_invocations WHERE id = ${invocationIds[0]}
+    `;
+    const agentMessage = await prisma.message.findFirst({
+      where: { threadId, senderId: agent.id, content: { contains: 'anthropic-provider:claude-unit-model' } },
+    });
+    expect(agentMessage).not.toBeNull();
+    expect(invocationRows[0]?.providerSessionId).toMatch(/^ps_[a-f0-9]{24}$/);
+    expect(requestedUrl).toBe('http://anthropic.test/v1/messages');
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://anthropic.test/v1/messages',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          'x-api-key': 'anthropic-unit-key',
+          'anthropic-version': '2023-06-01',
+        }),
+      })
+    );
+    expect(requestBody.model).toBe('claude-unit-model');
+    expect(requestBody.stream).toBe(false);
+    expect(requestBody.max_tokens).toBe(2048);
+    expect(requestBody.messages[0].role).toBe('user');
+    expect(requestBody.metadata).toEqual(
+      expect.objectContaining({
+        thread_id: threadId,
+        invocation_id: invocationIds[0],
+        source_message_id: invocationRows[0].sourceMessageId,
+        provider_session_id: invocationRows[0].providerSessionId,
+      })
+    );
   });
 
   it('uses an explicitly saved API key before provider environment variables', async () => {
@@ -567,6 +681,30 @@ describe('TT-12 Provider runtime selection, fallback, and health', () => {
   it('TC-PROVIDER-03 and TC-PROVIDER-06 expose health and structured external provider contract', async () => {
     agentRuntimeRegistry.registerAdapter(new ProbeProviderAdapter());
 
+    const runtimeContractRes = await server.inject({
+      method: 'GET',
+      url: '/api/agents/runtime/contract',
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(runtimeContractRes.statusCode).toBe(200);
+    const runtimeContractBody = JSON.parse(runtimeContractRes.payload);
+    const openaiAdapter = runtimeContractBody.adapters.find((adapter: any) => adapter.provider === 'openai-compatible');
+    const anthropicAdapter = runtimeContractBody.adapters.find((adapter: any) => adapter.provider === 'anthropic-compatible');
+    expect(openaiAdapter?.capabilities.protocol).toBe('openai-chat-completions');
+    expect(anthropicAdapter?.capabilities.protocol).toBe('anthropic-messages');
+    expect(openaiAdapter?.id).not.toBe(anthropicAdapter?.id);
+
+    const anthropicHealthRes = await server.inject({
+      method: 'GET',
+      url: '/api/agents/runtime/health?provider=anthropic-compatible&model=claude-unit-model',
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(anthropicHealthRes.statusCode).toBe(200);
+    const anthropicHealth = JSON.parse(anthropicHealthRes.payload).health;
+    expect(anthropicHealth.adapterId).toBe('anthropic-compatible-anthropic-compatible');
+    expect(anthropicHealth.available).toBe(false);
+    expect(anthropicHealth.capabilities.protocol).toBe('anthropic-messages');
+
     const healthRes = await server.inject({
       method: 'GET',
       url: '/api/agents/runtime/health?provider=probe&model=probe-model',
@@ -587,13 +725,7 @@ describe('TT-12 Provider runtime selection, fallback, and health', () => {
     expect(missingHealth.available).toBe(false);
     expect(missingHealth.unavailableReason).toContain('not registered');
 
-    const contractRes = await server.inject({
-      method: 'GET',
-      url: '/api/agents/runtime/contract',
-      headers: { authorization: `Bearer ${adminToken}` },
-    });
-    expect(contractRes.statusCode).toBe(200);
-    const contract = JSON.parse(contractRes.payload).contract;
+    const contract = runtimeContractBody.contract;
     expect(contract.invocation.entrypoint).toBe('AgentService.invoke');
     expect(contract.invocation.requiresAgentInvocation).toBe(true);
     expect(contract.stream.events).toEqual(expect.arrayContaining(['text', 'tool_use', 'tool_result', 'error', 'done']));

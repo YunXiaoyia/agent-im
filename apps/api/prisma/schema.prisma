@@ -103,6 +103,7 @@ model AgentInvocation {
   threadId             String
   agentUserId          String
   sourceMessageId      String
+  providerSessionId    String?
   collaborationId      String?
   parentInvocationId   String?
   rootInvocationId     String

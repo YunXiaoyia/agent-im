@@ -25,6 +25,7 @@ const DEFAULT_CAPABILITIES: AgentRuntimeCapabilities = {
   safety: true,
   collaboration: false,
   models: [],
+  protocol: 'openai-chat-completions',
 };
 
 interface ProviderDefaults {
@@ -241,6 +242,12 @@ export class OpenAICompatibleAgentService implements AgentService {
           stream: this.resolved.stream,
           ...(this.resolved.temperature !== undefined ? { temperature: this.resolved.temperature } : {}),
           ...(this.resolved.maxTokens !== undefined ? { max_tokens: this.resolved.maxTokens } : {}),
+          metadata: {
+            thread_id: context.threadId,
+            invocation_id: context.invocationId,
+            source_message_id: context.sourceMessageId,
+            provider_session_id: context.providerSessionId,
+          },
         }),
         signal: context.abortSignal as any,
       });

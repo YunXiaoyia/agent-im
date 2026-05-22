@@ -78,6 +78,14 @@ function createInvocationIdempotencyKey(sourceMessageId: string, agentUserId: st
   return createHash('sha256').update(raw).digest('hex');
 }
 
+function createProviderSessionId(input: { threadId: string; agentUserId: string; sourceMessageId: string; invocationId: string }) {
+  const digest = createHash('sha256')
+    .update(`${input.threadId}:${input.agentUserId}:${input.sourceMessageId}:${input.invocationId}`)
+    .digest('hex')
+    .slice(0, 24);
+  return `ps_${digest}`;
+}
+
 function isTerminalState(state: string): state is InvocationTerminalState {
   return [
     AgentInvocationState.COMPLETED,
@@ -332,6 +340,12 @@ export async function createInvocationRecord(input: {
     threadId: input.threadId,
     agentUserId: input.agentUserId,
     sourceMessageId: input.sourceMessageId,
+    providerSessionId: createProviderSessionId({
+      threadId: input.threadId,
+      agentUserId: input.agentUserId,
+      sourceMessageId: input.sourceMessageId,
+      invocationId,
+    }),
     collaborationId: input.collaborationId ?? null,
     parentInvocationId: input.parentInvocationId ?? null,
     rootInvocationId,
@@ -585,6 +599,7 @@ export async function dispatchSingleInvocation(invocationId: string) {
       availableAgents,
       invocationId: invocation.id,
       sourceMessageId: invocation.sourceMessageId,
+      providerSessionId: invocation.providerSessionId ?? undefined,
       depth: invocation.depth,
       skills,
       abortSignal: controller.signal,
