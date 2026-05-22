@@ -17,6 +17,21 @@
 - conda (Python/Node 管理)
 - pnpm
 
+### 开发环境变量
+
+API 在非测试环境下会强制检查这些变量：
+
+- `NODE_ENV=development`
+- `JWT_SECRET=...`
+- `CORS_ALLOWLIST=http://127.0.0.1:5173`
+- `DATABASE_URL=file:/home/yunyi/Desktop/Bytedance_cmp/agent-im/apps/api/prisma/dev.db`
+
+可选：让智能体调用真实模型。
+
+- `OPENAI_API_KEY=...`：provider 选 `openai` 时使用，默认 Base URL 是 `https://api.openai.com/v1`
+- `AGENT_PROVIDER_OPENAI_COMPATIBLE_BASE_URL=...` / `AGENT_PROVIDER_OPENAI_COMPATIBLE_API_KEY=...`：provider 选 `openai-compatible`
+- `AGENT_PROVIDER_OLLAMA_BASE_URL=http://127.0.0.1:11434/v1`：provider 选 `ollama`，不需要 API key
+
 ### 安装与启动
 
 ```bash
@@ -27,6 +42,11 @@ conda create -n agent-im python=3.11 nodejs=20 -y
 pnpm install
 
 # 数据库迁移与种子
+export NODE_ENV=development
+export JWT_SECRET=dev-secret
+export CORS_ALLOWLIST=http://127.0.0.1:5173
+export DATABASE_URL=file:/home/yunyi/Desktop/Bytedance_cmp/agent-im/apps/api/prisma/dev.db
+
 pnpm --filter api prisma migrate dev --name init
 pnpm --filter api prisma db seed
 
@@ -36,6 +56,19 @@ pnpm dev
 
 - API: http://localhost:3001
 - Web: http://localhost:5173
+
+### 让智能体真正调用 API
+
+1. 启动 Web 后登录 `alice / password`。
+2. 点顶部 `智能体`。
+3. 选择一个智能体，例如 `dev`。
+4. 把 `Provider` 从 `mock` 改成：
+   - `openai`：模型填 `gpt-4o-mini`，在 `.env` 里配置 `OPENAI_API_KEY`
+   - `openai-compatible`：模型和 Base URL 按服务商填写，例如 `https://api.deepseek.com/v1`
+   - `ollama`：模型填本地模型名，例如 `qwen2.5-coder`，Base URL 用 `http://127.0.0.1:11434/v1`
+5. 保存后，新建一个包含该智能体的会话，在消息里 `@dev`，智能体会通过真实 provider 回复。
+
+建议优先用环境变量保存 API key；界面里直接填写也支持，但只适合本地开发。
 
 ### 测试
 

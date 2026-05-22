@@ -39,6 +39,12 @@ app.register(threadCollaborationRoutes, { prefix: '/api/threads' });
 app.register(collaborationRoutes, { prefix: '/api' });
 app.register(agentRoutes, { prefix: '/api/agents' });
 
+app.get('/', async () => ({
+  status: 'ok',
+  service: 'agent-im-api',
+  health: '/health',
+}));
+
 app.get('/health', async () => ({ status: 'ok' }));
 
 // Attach Socket.IO to the HTTP server immediately so tests can use it

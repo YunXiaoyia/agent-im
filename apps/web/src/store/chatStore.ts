@@ -69,9 +69,15 @@ export interface Agent {
   status: string;
   createdAt: string;
   config: {
+    id?: string;
+    userId?: string;
     role: string;
     provider: string;
     model: string;
+    systemPrompt?: string | null;
+    parameters?: Record<string, unknown> | null;
+    createdAt?: string;
+    updatedAt?: string;
   } | null;
   skills: { id: string; name: string; description: string | null; handler: string; createdAt: string }[];
 }

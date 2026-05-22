@@ -10,6 +10,7 @@ import {
   SkillDTO,
 } from '@agent-im/shared';
 import { MockAgentService } from './mock-agent';
+import { OpenAICompatibleProviderAdapter } from './openai-compatible-agent';
 
 export type AgentRuntimeKind = AgentRuntimeMetadata['runtime'];
 
@@ -402,6 +403,24 @@ export class AgentRuntimeRegistry {
 
 export const agentRuntimeRegistry = new AgentRuntimeRegistry();
 agentRuntimeRegistry.registerAdapter(new MockProviderAdapter());
+agentRuntimeRegistry.registerAdapter(
+  new OpenAICompatibleProviderAdapter('openai', {
+    baseUrl: 'https://api.openai.com/v1',
+    apiKeyEnv: ['OPENAI_API_KEY'],
+    models: ['gpt-4o-mini', 'gpt-4.1-mini'],
+  })
+);
+agentRuntimeRegistry.registerAdapter(new OpenAICompatibleProviderAdapter('openai-compatible'));
+agentRuntimeRegistry.registerAdapter(new OpenAICompatibleProviderAdapter('deepseek'));
+agentRuntimeRegistry.registerAdapter(new OpenAICompatibleProviderAdapter('qwen'));
+agentRuntimeRegistry.registerAdapter(new OpenAICompatibleProviderAdapter('moonshot'));
+agentRuntimeRegistry.registerAdapter(
+  new OpenAICompatibleProviderAdapter('ollama', {
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    allowMissingApiKey: true,
+    models: ['llama3.1', 'qwen2.5-coder'],
+  })
+);
 agentRuntimeRegistry.registerAdapter(new UnavailableExternalAdapter('remote', 'remote'));
 agentRuntimeRegistry.registerAdapter(new UnavailableExternalAdapter('cli', 'cli'));
 

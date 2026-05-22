@@ -1,3 +1,5 @@
+import './env';
+
 const DEFAULT_JWT_SECRET = 'change-me-in-production';
 
 function parseCorsAllowlist(value: string | undefined): string[] {

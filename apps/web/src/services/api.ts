@@ -34,6 +34,8 @@ export const authApi = {
 
 export const userApi = {
   list: (search?: string) => api.get('/users', { params: { search } }),
+  updateMe: (data: { nickname?: string; currentPassword?: string; newPassword?: string }) =>
+    api.patch('/users/me', data),
   online: () => api.get('/users/online'),
 };
 
@@ -49,4 +51,19 @@ export const threadApi = {
 
 export const agentApi = {
   list: () => api.get('/agents'),
+  update: (
+    id: string,
+    data: {
+      nickname?: string;
+      role?: string;
+      provider?: string;
+      model?: string;
+      systemPrompt?: string | null;
+      parameters?: Record<string, unknown> | null;
+      skills?: string[];
+    }
+  ) => api.put(`/agents/${id}`, data),
+  runtimeContract: () => api.get('/agents/runtime/contract'),
+  runtimeHealth: (provider: string, model: string) =>
+    api.get('/agents/runtime/health', { params: { provider, model } }),
 };

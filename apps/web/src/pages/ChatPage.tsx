@@ -9,6 +9,8 @@ import MessageList from '../components/MessageList';
 import MessageInput from '../components/MessageInput';
 import OnlineUsers from '../components/OnlineUsers';
 import NewThreadModal from '../components/NewThreadModal';
+import SettingsModal from '../components/SettingsModal';
+import AgentSettingsModal from '../components/AgentSettingsModal';
 
 export default function ChatPage() {
   const navigate = useNavigate();
@@ -22,6 +24,8 @@ export default function ChatPage() {
     setAgents,
   } = useChatStore();
   const [showNewThread, setShowNewThread] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showAgentSettings, setShowAgentSettings] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -106,6 +110,18 @@ export default function ChatPage() {
             新建会话
           </button>
           <button
+            onClick={() => setShowSettings(true)}
+            className="px-3 py-1.5 text-gray-600 text-sm hover:bg-gray-100 rounded-md transition-colors"
+          >
+            设置
+          </button>
+          <button
+            onClick={() => setShowAgentSettings(true)}
+            className="px-3 py-1.5 text-gray-600 text-sm hover:bg-gray-100 rounded-md transition-colors"
+          >
+            智能体
+          </button>
+          <button
             onClick={() => {
               logout();
               navigate('/login');
@@ -132,6 +148,8 @@ export default function ChatPage() {
           onCreated={handleRefresh}
         />
       )}
+      {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
+      {showAgentSettings && <AgentSettingsModal onClose={() => setShowAgentSettings(false)} />}
     </div>
   );
 }

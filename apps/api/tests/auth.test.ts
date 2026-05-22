@@ -77,6 +77,68 @@ describe('Auth API', () => {
     });
     expect(res.statusCode).toBe(401);
   });
+
+  it('PATCH /api/users/me - should update profile nickname', async () => {
+    const loginRes = await server.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { username: testUsername, password: 'testpass' },
+    });
+    const { token } = JSON.parse(loginRes.payload);
+
+    const res = await server.inject({
+      method: 'PATCH',
+      url: '/api/users/me',
+      headers: { authorization: `Bearer ${token}` },
+      payload: { nickname: 'Updated Test' },
+    });
+
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.payload);
+    expect(body.user.nickname).toBe('Updated Test');
+  });
+
+  it('PATCH /api/users/me - should reject password change with wrong current password', async () => {
+    const loginRes = await server.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { username: testUsername, password: 'testpass' },
+    });
+    const { token } = JSON.parse(loginRes.payload);
+
+    const res = await server.inject({
+      method: 'PATCH',
+      url: '/api/users/me',
+      headers: { authorization: `Bearer ${token}` },
+      payload: { currentPassword: 'wrongpass', newPassword: 'newpass123' },
+    });
+
+    expect(res.statusCode).toBe(401);
+  });
+
+  it('PATCH /api/users/me - should update password', async () => {
+    const loginRes = await server.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { username: testUsername, password: 'testpass' },
+    });
+    const { token } = JSON.parse(loginRes.payload);
+
+    const res = await server.inject({
+      method: 'PATCH',
+      url: '/api/users/me',
+      headers: { authorization: `Bearer ${token}` },
+      payload: { currentPassword: 'testpass', newPassword: 'newpass123' },
+    });
+    expect(res.statusCode).toBe(200);
+
+    const nextLoginRes = await server.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { username: testUsername, password: 'newpass123' },
+    });
+    expect(nextLoginRes.statusCode).toBe(200);
+  });
 });
 
 describe('Users API', () => {

@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type {
   AgentMessage,
   AgentRuntimeCapabilities,
@@ -115,12 +115,17 @@ describe('TT-12 Provider runtime selection, fallback, and health', () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     agentRuntimeRegistry.unregisterAdapter('probe');
     agentRuntimeRegistry.resetMetrics();
     delete process.env.AGENT_PROVIDER_ALLOW_MOCK_FALLBACK;
     const providerAgentIds = agentRegistry.list().filter((agentId) => {
         const runtime = agentRegistry.getRuntime(agentId);
-        return runtime?.provider === 'probe' || runtime?.provider === 'unregistered-provider';
+        return (
+          runtime?.provider === 'probe' ||
+          runtime?.provider === 'unregistered-provider' ||
+          runtime?.provider === 'openai-compatible'
+        );
     });
     providerAgentIds.forEach((agentId) => agentRegistry.unregister(agentId));
 
@@ -128,7 +133,7 @@ describe('TT-12 Provider runtime selection, fallback, and health', () => {
       where: {
         type: 'AGENT',
         agentConfig: {
-          provider: { in: ['probe', 'unregistered-provider'] },
+          provider: { in: ['probe', 'unregistered-provider', 'openai-compatible'] },
         },
       },
       select: { id: true },
@@ -233,6 +238,81 @@ describe('TT-12 Provider runtime selection, fallback, and health', () => {
       where: { threadId, senderId: agent.id, content: { contains: 'probe:probe-model' } },
     });
     expect(agentMessage).not.toBeNull();
+  });
+
+  it('invokes an OpenAI-compatible provider through thread dispatch', async () => {
+    let requestBody: any = null;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      requestBody = JSON.parse(String(init?.body));
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: `real-provider:${requestBody.model}` } }],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    });
+
+    const createRes = await server.inject({
+      method: 'POST',
+      url: '/api/agents',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        username: `provider_openai_${Date.now()}`,
+        role: 'DEV',
+        provider: 'openai-compatible',
+        model: 'unit-model',
+        parameters: {
+          baseUrl: 'http://provider.test/v1',
+          apiKey: 'unit-key',
+          stream: false,
+        },
+      },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const { agent } = JSON.parse(createRes.payload);
+
+    const threadRes = await server.inject({
+      method: 'POST',
+      url: '/api/threads',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { type: 'GROUP', name: `openai-compatible-${Date.now()}`, memberIds: [agent.id] },
+    });
+    expect(threadRes.statusCode).toBe(201);
+    const threadId = JSON.parse(threadRes.payload).thread.id as string;
+
+    const sendRes = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/messages`,
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        content: `please work @${agent.username}`,
+        mentions: [agent.id],
+        clientRequestId: `openai-compatible-${Date.now()}`,
+      },
+    });
+    expect(sendRes.statusCode).toBe(201);
+    const { invocationIds } = JSON.parse(sendRes.payload);
+
+    await waitForCondition(async () => {
+      const rows = await prisma.$queryRaw<Array<{ state: string }>>`
+        SELECT state FROM agent_invocations WHERE id = ${invocationIds[0]}
+      `;
+      return rows[0]?.state === 'COMPLETED';
+    });
+
+    const agentMessage = await prisma.message.findFirst({
+      where: { threadId, senderId: agent.id, content: { contains: 'real-provider:unit-model' } },
+    });
+    expect(agentMessage).not.toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://provider.test/v1/chat/completions',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ authorization: 'Bearer unit-key' }),
+      })
+    );
+    expect(requestBody.model).toBe('unit-model');
+    expect(requestBody.stream).toBe(false);
   });
 
   it('TC-PROVIDER-02 falls back to mock only when explicitly allowed and exposes fallback telemetry', async () => {

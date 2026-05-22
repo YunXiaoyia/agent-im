@@ -10,6 +10,15 @@ function parseParameters(value: string | null | undefined): Record<string, unkno
   return JSON.parse(value);
 }
 
+function sanitizeParameters(parameters: Record<string, unknown> | null | undefined): Record<string, unknown> | null {
+  if (!parameters) return null;
+  const sanitized = { ...parameters };
+  if (typeof sanitized.apiKey === 'string' && sanitized.apiKey.length > 0) {
+    sanitized.apiKey = '***';
+  }
+  return sanitized;
+}
+
 export async function agentRoutes(app: FastifyInstance) {
   // Ensure mock skills are registered
   registerDefaultMockSkills();
@@ -41,7 +50,7 @@ export async function agentRoutes(app: FastifyInstance) {
               provider: a.agentConfig.provider,
               model: a.agentConfig.model,
               systemPrompt: a.agentConfig.systemPrompt,
-              parameters: a.agentConfig.parameters ? JSON.parse(a.agentConfig.parameters) : null,
+              parameters: sanitizeParameters(parseParameters(a.agentConfig.parameters)),
               createdAt: a.agentConfig.createdAt.toISOString(),
               updatedAt: a.agentConfig.updatedAt.toISOString(),
             }
@@ -211,7 +220,7 @@ export async function agentRoutes(app: FastifyInstance) {
           provider: config.provider,
           model: config.model,
           systemPrompt: config.systemPrompt,
-          parameters: parameters || null,
+          parameters: sanitizeParameters(parameters || null),
           createdAt: config.createdAt.toISOString(),
           updatedAt: config.updatedAt.toISOString(),
         },
@@ -379,7 +388,7 @@ export async function agentRoutes(app: FastifyInstance) {
               provider: updated!.agentConfig.provider,
               model: updated!.agentConfig.model,
               systemPrompt: updated!.agentConfig.systemPrompt,
-              parameters: updated!.agentConfig.parameters ? JSON.parse(updated!.agentConfig.parameters) : null,
+              parameters: sanitizeParameters(parseParameters(updated!.agentConfig.parameters)),
               createdAt: updated!.agentConfig.createdAt.toISOString(),
               updatedAt: updated!.agentConfig.updatedAt.toISOString(),
             }
