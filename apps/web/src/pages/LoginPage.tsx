@@ -51,7 +51,6 @@ export default function LoginPage() {
           <h1 className="text-[22px] font-bold text-[#1f2329] tracking-tight">
             AgentHub IM
           </h1>
-          <p className="text-xs text-[#646a73] mt-2">字节跳动风格 AI 协作工作台</p>
         </div>
 
         {/* Form Selector Tabs (Lark Style) */}
@@ -60,11 +59,10 @@ export default function LoginPage() {
             role="tab"
             aria-selected={!isRegister}
             onClick={() => { setIsRegister(false); setError(''); }}
-            className={`flex-1 py-1.5 text-xs font-medium rounded-lg text-center transition-all duration-200 cursor-pointer select-none ${
-              !isRegister
-                ? 'bg-white text-[#3370ff] shadow-sm font-semibold'
-                : 'text-[#646a73] hover:text-[#1f2329]'
-            }`}
+            className={`flex-1 py-1.5 text-xs font-medium rounded-lg text-center transition-all duration-200 cursor-pointer select-none ${!isRegister
+              ? 'bg-white text-[#3370ff] shadow-sm font-semibold'
+              : 'text-[#646a73] hover:text-[#1f2329]'
+              }`}
           >
             密码登录
           </div>
@@ -72,11 +70,10 @@ export default function LoginPage() {
             role="tab"
             aria-selected={isRegister}
             onClick={() => { setIsRegister(true); setError(''); }}
-            className={`flex-1 py-1.5 text-xs font-medium rounded-lg text-center transition-all duration-200 cursor-pointer select-none ${
-              isRegister
-                ? 'bg-white text-[#3370ff] shadow-sm font-semibold'
-                : 'text-[#646a73] hover:text-[#1f2329]'
-            }`}
+            className={`flex-1 py-1.5 text-xs font-medium rounded-lg text-center transition-all duration-200 cursor-pointer select-none ${isRegister
+              ? 'bg-white text-[#3370ff] shadow-sm font-semibold'
+              : 'text-[#646a73] hover:text-[#1f2329]'
+              }`}
           >
             新账号注册
           </div>
