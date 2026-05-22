@@ -324,6 +324,67 @@ describe('TT-12 Provider runtime selection, fallback, and health', () => {
     expect(requestBody.stream).toBe(false);
   });
 
+  it('supports providers with a full chat completions URL', async () => {
+    let requestedUrl = '';
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      requestedUrl = String(input);
+      const requestBody = JSON.parse(String(init?.body));
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: `full-url:${requestBody.model}` } }],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    });
+
+    const createRes = await server.inject({
+      method: 'POST',
+      url: '/api/agents',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        username: `provider_ernie_${Date.now()}`,
+        role: 'DEV',
+        provider: 'ernie',
+        model: 'ernie-test',
+        parameters: {
+          apiKey: 'unit-key',
+          stream: false,
+        },
+      },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const { agent } = JSON.parse(createRes.payload);
+
+    const threadRes = await server.inject({
+      method: 'POST',
+      url: '/api/threads',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { type: 'GROUP', name: `ernie-${Date.now()}`, memberIds: [agent.id] },
+    });
+    const threadId = JSON.parse(threadRes.payload).thread.id as string;
+
+    const sendRes = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/messages`,
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        content: `please work @${agent.username}`,
+        mentions: [agent.id],
+        clientRequestId: `ernie-${Date.now()}`,
+      },
+    });
+    const { invocationIds } = JSON.parse(sendRes.payload);
+
+    await waitForCondition(async () => {
+      const rows = await prisma.$queryRaw<Array<{ state: string }>>`
+        SELECT state FROM agent_invocations WHERE id = ${invocationIds[0]}
+      `;
+      return rows[0]?.state === 'COMPLETED';
+    });
+
+    expect(requestedUrl).toBe('https://aip.baidubce.com/rpc/2.0/ai_custom/v1/wenxinworkshop/chat/completions');
+  });
+
   it('TC-PROVIDER-02 falls back to mock only when explicitly allowed and exposes fallback telemetry', async () => {
     const res = await server.inject({
       method: 'POST',

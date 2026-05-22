@@ -11,10 +11,40 @@ const providerOptions = [
   { value: 'openai', label: 'OpenAI' },
   { value: 'openai-compatible', label: 'OpenAI Compatible' },
   { value: 'deepseek', label: 'DeepSeek' },
-  { value: 'qwen', label: 'Qwen' },
+  { value: 'qwen', label: '通义千问 北京' },
+  { value: 'qwen-intl', label: '通义千问 新加坡' },
+  { value: 'qwen-us', label: '通义千问 美国' },
+  { value: 'qwen-hk', label: '通义千问 香港' },
+  { value: 'glm', label: '智谱 GLM' },
+  { value: 'hunyuan', label: '腾讯混元' },
+  { value: 'hunyuan-intl', label: '腾讯混元 国际' },
+  { value: 'ernie', label: '文心一言' },
+  { value: 'kimi', label: 'Kimi' },
+  { value: 'kimi-bailian-us', label: 'Kimi 百炼美国' },
   { value: 'moonshot', label: 'Moonshot' },
   { value: 'ollama', label: 'Ollama' },
 ];
+
+const providerDefaults: Record<string, { model: string; baseUrl?: string; apiKeyEnv?: string }> = {
+  openai: { model: 'gpt-4o-mini', baseUrl: 'https://api.openai.com/v1', apiKeyEnv: 'OPENAI_API_KEY' },
+  deepseek: { model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com', apiKeyEnv: 'DEEPSEEK_API_KEY' },
+  qwen: { model: 'qwen-plus', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', apiKeyEnv: 'DASHSCOPE_API_KEY' },
+  'qwen-intl': { model: 'qwen-plus', baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', apiKeyEnv: 'DASHSCOPE_API_KEY' },
+  'qwen-us': { model: 'qwen-plus', baseUrl: 'https://dashscope-us.aliyuncs.com/compatible-mode/v1', apiKeyEnv: 'DASHSCOPE_API_KEY' },
+  'qwen-hk': { model: 'qwen-plus', baseUrl: 'https://cn-hongkong.dashscope.aliyuncs.com/compatible-mode/v1', apiKeyEnv: 'DASHSCOPE_API_KEY' },
+  glm: { model: 'glm-4-flash', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', apiKeyEnv: 'ZHIPU_API_KEY' },
+  hunyuan: { model: 'hunyuan-turbo', baseUrl: 'https://api.hunyuan.cloud.tencent.com', apiKeyEnv: 'HUNYUAN_API_KEY' },
+  'hunyuan-intl': { model: 'hunyuan-turbo', baseUrl: 'https://hunyuan.ai.intl.tencentcloudapi.com', apiKeyEnv: 'HUNYUAN_API_KEY' },
+  ernie: {
+    model: 'ernie-4.0-turbo-8k',
+    baseUrl: 'https://aip.baidubce.com/rpc/2.0/ai_custom/v1/wenxinworkshop/chat/completions',
+    apiKeyEnv: 'ERNIE_API_KEY',
+  },
+  kimi: { model: 'moonshot-v1-8k', baseUrl: 'https://api.moonshot.cn/v1', apiKeyEnv: 'MOONSHOT_API_KEY' },
+  'kimi-bailian-us': { model: 'moonshot-v1-8k', baseUrl: 'https://dashscope-us.aliyuncs.com/compatible-mode/v1', apiKeyEnv: 'DASHSCOPE_API_KEY' },
+  moonshot: { model: 'moonshot-v1-8k', baseUrl: 'https://api.moonshot.cn/v1', apiKeyEnv: 'MOONSHOT_API_KEY' },
+  ollama: { model: 'qwen2.5-coder', baseUrl: 'http://127.0.0.1:11434/v1' },
+};
 
 function getStringParam(agent: Agent | null, key: string): string {
   const value = agent?.config?.parameters?.[key];
@@ -194,9 +224,18 @@ export default function AgentSettingsModal({ onClose }: AgentSettingsModalProps)
               value={provider}
               onChange={(event) => {
                 const nextProvider = event.target.value;
+                const defaults = providerDefaults[nextProvider];
                 setProvider(nextProvider);
                 if (nextProvider === 'mock') setModel('mock');
-                if (nextProvider === 'ollama' && model === 'mock') setModel('qwen2.5-coder');
+                if (defaults && (model === 'mock' || !model.trim())) {
+                  setModel(defaults.model);
+                }
+                if (defaults?.baseUrl && !baseUrl.trim()) {
+                  setBaseUrl(defaults.baseUrl);
+                }
+                if (defaults?.apiKeyEnv && !apiKeyEnv.trim()) {
+                  setApiKeyEnv(defaults.apiKeyEnv);
+                }
               }}
               className="w-full px-3 py-2 border border-gray-300 rounded-md"
             >

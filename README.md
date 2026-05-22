@@ -32,6 +32,25 @@ API 在非测试环境下会强制检查这些变量：
 - `AGENT_PROVIDER_OPENAI_COMPATIBLE_BASE_URL=...` / `AGENT_PROVIDER_OPENAI_COMPATIBLE_API_KEY=...`：provider 选 `openai-compatible`
 - `AGENT_PROVIDER_OLLAMA_BASE_URL=http://127.0.0.1:11434/v1`：provider 选 `ollama`，不需要 API key
 
+常用 provider 默认 Base URL：
+
+| Provider | Base URL | API Key 环境变量 |
+|----------|----------|------------------|
+| `openai` | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
+| `deepseek` | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` |
+| `qwen` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `DASHSCOPE_API_KEY` |
+| `qwen-intl` | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` | `DASHSCOPE_API_KEY` |
+| `qwen-us` | `https://dashscope-us.aliyuncs.com/compatible-mode/v1` | `DASHSCOPE_API_KEY` |
+| `qwen-hk` | `https://cn-hongkong.dashscope.aliyuncs.com/compatible-mode/v1` | `DASHSCOPE_API_KEY` |
+| `glm` | `https://open.bigmodel.cn/api/paas/v4` | `ZHIPU_API_KEY` |
+| `hunyuan` | `https://api.hunyuan.cloud.tencent.com` | `HUNYUAN_API_KEY` |
+| `hunyuan-intl` | `https://hunyuan.ai.intl.tencentcloudapi.com` | `HUNYUAN_API_KEY` |
+| `ernie` | `https://aip.baidubce.com/rpc/2.0/ai_custom/v1/wenxinworkshop/chat/completions` | `ERNIE_API_KEY` |
+| `kimi` / `moonshot` | `https://api.moonshot.cn/v1` | `MOONSHOT_API_KEY` |
+| `kimi-bailian-us` | `https://dashscope-us.aliyuncs.com/compatible-mode/v1` | `DASHSCOPE_API_KEY` |
+
+当前真实调用链使用 OpenAI-compatible `/chat/completions` 格式；Anthropic 兼容格式的 URL 暂不接入这个 provider。
+
 ### 安装与启动
 
 ```bash
@@ -64,7 +83,9 @@ pnpm dev
 3. 选择一个智能体，例如 `dev`。
 4. 把 `Provider` 从 `mock` 改成：
    - `openai`：模型填 `gpt-4o-mini`，在 `.env` 里配置 `OPENAI_API_KEY`
-   - `openai-compatible`：模型和 Base URL 按服务商填写，例如 `https://api.deepseek.com/v1`
+   - `deepseek`：模型填 `deepseek-chat`，在 `.env` 里配置 `DEEPSEEK_API_KEY`
+   - `qwen`：模型填 `qwen-plus`，在 `.env` 里配置 `DASHSCOPE_API_KEY`
+   - `openai-compatible`：模型和 Base URL 按服务商填写
    - `ollama`：模型填本地模型名，例如 `qwen2.5-coder`，Base URL 用 `http://127.0.0.1:11434/v1`
 5. 保存后，新建一个包含该智能体的会话，在消息里 `@dev`，智能体会通过真实 provider 回复。
 

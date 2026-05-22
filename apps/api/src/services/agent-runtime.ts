@@ -411,9 +411,91 @@ agentRuntimeRegistry.registerAdapter(
   })
 );
 agentRuntimeRegistry.registerAdapter(new OpenAICompatibleProviderAdapter('openai-compatible'));
-agentRuntimeRegistry.registerAdapter(new OpenAICompatibleProviderAdapter('deepseek'));
-agentRuntimeRegistry.registerAdapter(new OpenAICompatibleProviderAdapter('qwen'));
-agentRuntimeRegistry.registerAdapter(new OpenAICompatibleProviderAdapter('moonshot'));
+agentRuntimeRegistry.registerAdapter(
+  new OpenAICompatibleProviderAdapter('deepseek', {
+    baseUrl: 'https://api.deepseek.com',
+    apiKeyEnv: ['DEEPSEEK_API_KEY'],
+    models: ['deepseek-chat', 'deepseek-reasoner'],
+  })
+);
+agentRuntimeRegistry.registerAdapter(
+  new OpenAICompatibleProviderAdapter('qwen', {
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    apiKeyEnv: ['DASHSCOPE_API_KEY', 'QWEN_API_KEY'],
+    models: ['qwen-plus', 'qwen-max', 'qwen-turbo'],
+  })
+);
+agentRuntimeRegistry.registerAdapter(
+  new OpenAICompatibleProviderAdapter('qwen-intl', {
+    baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+    apiKeyEnv: ['DASHSCOPE_API_KEY', 'QWEN_API_KEY'],
+    models: ['qwen-plus', 'qwen-max', 'qwen-turbo'],
+  })
+);
+agentRuntimeRegistry.registerAdapter(
+  new OpenAICompatibleProviderAdapter('qwen-us', {
+    baseUrl: 'https://dashscope-us.aliyuncs.com/compatible-mode/v1',
+    apiKeyEnv: ['DASHSCOPE_API_KEY', 'QWEN_API_KEY'],
+    models: ['qwen-plus', 'qwen-max', 'qwen-turbo'],
+  })
+);
+agentRuntimeRegistry.registerAdapter(
+  new OpenAICompatibleProviderAdapter('qwen-hk', {
+    baseUrl: 'https://cn-hongkong.dashscope.aliyuncs.com/compatible-mode/v1',
+    apiKeyEnv: ['DASHSCOPE_API_KEY', 'QWEN_API_KEY'],
+    models: ['qwen-plus', 'qwen-max', 'qwen-turbo'],
+  })
+);
+agentRuntimeRegistry.registerAdapter(
+  new OpenAICompatibleProviderAdapter('glm', {
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    apiKeyEnv: ['ZHIPU_API_KEY', 'GLM_API_KEY', 'BIGMODEL_API_KEY'],
+    models: ['glm-4-plus', 'glm-4-flash'],
+  })
+);
+agentRuntimeRegistry.registerAdapter(
+  new OpenAICompatibleProviderAdapter('hunyuan', {
+    baseUrl: 'https://api.hunyuan.cloud.tencent.com',
+    apiKeyEnv: ['HUNYUAN_API_KEY', 'TENCENT_HUNYUAN_API_KEY'],
+    models: ['hunyuan-turbo', 'hunyuan-large'],
+  })
+);
+agentRuntimeRegistry.registerAdapter(
+  new OpenAICompatibleProviderAdapter('hunyuan-intl', {
+    baseUrl: 'https://hunyuan.ai.intl.tencentcloudapi.com',
+    apiKeyEnv: ['HUNYUAN_API_KEY', 'TENCENT_HUNYUAN_API_KEY'],
+    models: ['hunyuan-turbo', 'hunyuan-large'],
+  })
+);
+agentRuntimeRegistry.registerAdapter(
+  new OpenAICompatibleProviderAdapter('ernie', {
+    baseUrl: 'https://aip.baidubce.com/rpc/2.0/ai_custom/v1/wenxinworkshop/chat/completions',
+    requestPath: '',
+    apiKeyEnv: ['ERNIE_API_KEY', 'BAIDU_API_KEY'],
+    models: ['ernie-4.0-turbo-8k', 'ernie-3.5-8k'],
+  })
+);
+agentRuntimeRegistry.registerAdapter(
+  new OpenAICompatibleProviderAdapter('kimi', {
+    baseUrl: 'https://api.moonshot.cn/v1',
+    apiKeyEnv: ['MOONSHOT_API_KEY', 'KIMI_API_KEY'],
+    models: ['moonshot-v1-8k', 'moonshot-v1-32k', 'moonshot-v1-128k'],
+  })
+);
+agentRuntimeRegistry.registerAdapter(
+  new OpenAICompatibleProviderAdapter('kimi-bailian-us', {
+    baseUrl: 'https://dashscope-us.aliyuncs.com/compatible-mode/v1',
+    apiKeyEnv: ['DASHSCOPE_API_KEY'],
+    models: ['moonshot-v1-8k', 'moonshot-v1-32k', 'moonshot-v1-128k'],
+  })
+);
+agentRuntimeRegistry.registerAdapter(
+  new OpenAICompatibleProviderAdapter('moonshot', {
+    baseUrl: 'https://api.moonshot.cn/v1',
+    apiKeyEnv: ['MOONSHOT_API_KEY', 'KIMI_API_KEY'],
+    models: ['moonshot-v1-8k', 'moonshot-v1-32k', 'moonshot-v1-128k'],
+  })
+);
 agentRuntimeRegistry.registerAdapter(
   new OpenAICompatibleProviderAdapter('ollama', {
     baseUrl: 'http://127.0.0.1:11434/v1',

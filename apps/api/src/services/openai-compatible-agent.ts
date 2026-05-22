@@ -29,6 +29,7 @@ const DEFAULT_CAPABILITIES: AgentRuntimeCapabilities = {
 
 interface ProviderDefaults {
   baseUrl?: string;
+  requestPath?: string;
   apiKeyEnv?: string[];
   models?: string[];
   allowMissingApiKey?: boolean;
@@ -38,6 +39,7 @@ interface ResolvedConfig {
   provider: string;
   model: string;
   baseUrl: string;
+  requestPath: string;
   apiKey?: string;
   temperature?: number;
   maxTokens?: number;
@@ -71,6 +73,9 @@ function asBoolean(value: unknown, fallback: boolean): boolean {
 }
 
 function joinUrl(baseUrl: string, path: string): string {
+  if (!path) {
+    return baseUrl.replace(/\/+$/, '');
+  }
   return `${baseUrl.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`;
 }
 
@@ -102,6 +107,17 @@ function resolveBaseUrl(provider: string, parameters: Record<string, unknown> | 
   );
 }
 
+function resolveRequestPath(provider: string, parameters: Record<string, unknown> | null, defaults: ProviderDefaults): string {
+  const providerKey = providerEnvKey(provider);
+  return (
+    asString(parameters?.requestPath) ??
+    process.env[`AGENT_PROVIDER_${providerKey}_REQUEST_PATH`] ??
+    process.env[`AGENT_${providerKey}_REQUEST_PATH`] ??
+    defaults.requestPath ??
+    '/chat/completions'
+  );
+}
+
 function resolveConfig(config: AgentRuntimeAdapterConfig, defaults: ProviderDefaults): ResolvedConfig {
   const parameters = config.parameters || null;
   const baseUrl = resolveBaseUrl(config.provider, parameters, defaults);
@@ -118,6 +134,7 @@ function resolveConfig(config: AgentRuntimeAdapterConfig, defaults: ProviderDefa
     provider: config.provider,
     model: config.model,
     baseUrl,
+    requestPath: resolveRequestPath(config.provider, parameters, defaults),
     apiKey,
     temperature: asNumber(parameters?.temperature),
     maxTokens: asNumber(parameters?.maxTokens),
@@ -184,7 +201,7 @@ export class OpenAICompatibleAgentService implements AgentService {
   async *invoke(context: ChatContext): AsyncIterable<AgentMessage> {
     this.status = { state: 'busy' };
     try {
-      const response = await fetch(joinUrl(this.resolved.baseUrl, '/chat/completions'), {
+      const response = await fetch(joinUrl(this.resolved.baseUrl, this.resolved.requestPath), {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
