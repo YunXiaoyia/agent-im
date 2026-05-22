@@ -122,6 +122,13 @@ export enum WorkspaceFileOperation {
   DELETE = 'DELETE',
 }
 
+export enum PmLoopTerminationStatus {
+  RUNNING = 'RUNNING',
+  NORMAL = 'NORMAL',
+  FAILED = 'FAILED',
+  NEEDS_CONFIRMATION = 'NEEDS_CONFIRMATION',
+}
+
 export enum WorkspaceExecutionStatus {
   PENDING = 'PENDING',
   RUNNING = 'RUNNING',
@@ -481,6 +488,9 @@ export interface CollaborationRunDTO {
   question: string;
   context: string | null;
   plan: string | null;
+  runBrief: PmRunBrief | null;
+  loopState: PmControlledLoopState | null;
+  finalReport: PmFinalReport | null;
   handoffDigest: AgentHandoffDigest | null;
   dispatchStrategy: 'parallel';
   triggerType: CollaborationTriggerType;
@@ -497,6 +507,94 @@ export interface CollaborationRunDTO {
   canceledAt: string | null;
   participants: CollaborationParticipantDTO[];
   conflicts: CollaborationConflictDTO[];
+}
+
+export interface PmRunBriefTask {
+  targetAgentId: string;
+  role: AgentRole | string | null;
+  title: string;
+  prompt: string;
+  priority: CollaborationTaskPriority | string;
+  dependsOn: string[];
+  required: boolean;
+}
+
+export interface PmRunBriefTerminationCriteria {
+  normal: string[];
+  failure: string[];
+  maxIterations: number;
+  maxDurationMs: number;
+  noProgressLimit: number;
+  humanGates: string[];
+}
+
+export interface PmRunBrief {
+  runId: string;
+  threadId: string;
+  workroomThreadId: string;
+  requirementSummary: string;
+  goals: string[];
+  tasks: PmRunBriefTask[];
+  roleAssignments: Array<{
+    agentUserId: string;
+    role: AgentRole | string | null;
+    responsibility: string;
+  }>;
+  acceptanceCriteria: string[];
+  risks: string[];
+  termination: PmRunBriefTerminationCriteria;
+  generatedAt: string;
+}
+
+export interface PmLoopIterationSnapshot {
+  iteration: number;
+  at: string;
+  action: 'START' | 'CHECK_STATUS' | 'DISPATCH_READY' | 'MERGE_RESULTS' | 'HANDLE_FAILURE' | 'HANDLE_CONFLICT' | 'WRITE_PROGRESS' | 'TERMINATE';
+  summary: string;
+  participantStates: Record<string, CollaborationParticipantState | string>;
+  completedCount: number;
+  failedCount: number;
+  pendingCount: number;
+  runningCount: number;
+  skippedCount: number;
+  conflictCount: number;
+  progressMade: boolean;
+}
+
+export interface PmControlledLoopState {
+  runId: string;
+  status: PmLoopTerminationStatus;
+  iteration: number;
+  maxIterations: number;
+  startedAt: string;
+  updatedAt: string;
+  deadlineAt: string;
+  noProgressCount: number;
+  noProgressLimit: number;
+  humanGateRequired: boolean;
+  humanGateReason: string | null;
+  lastProgressKey: string | null;
+  terminationReason: string | null;
+  normalTerminationCriteria: string[];
+  failureTerminationCriteria: string[];
+  history: PmLoopIterationSnapshot[];
+}
+
+export interface PmFinalReport {
+  runId: string;
+  generatedAt: string;
+  status: PmLoopTerminationStatus;
+  terminationReason: string;
+  finalArtifactLinks: HandoffArtifactReference[];
+  workspaceLinks: Array<{
+    path: string;
+    contentType: string | null;
+  }>;
+  deploymentStatus: string;
+  testResults: string[];
+  unresolvedRisks: string[];
+  failedItems: string[];
+  followUps: string[];
 }
 
 export interface WorkspacePermissionDTO {

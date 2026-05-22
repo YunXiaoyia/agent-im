@@ -287,6 +287,25 @@ export default function MessageList({ onOpenArtifact }: { onOpenArtifact?: (arti
                 </span>
               </div>
             )}
+            {currentWorkroomRun.loopState && (
+              <div className="flex items-center justify-between gap-3 text-[#1f2329]">
+                <span className="truncate">
+                  PM 循环 {currentWorkroomRun.loopState.status} · #{currentWorkroomRun.loopState.iteration}/{currentWorkroomRun.loopState.maxIterations}
+                  {currentWorkroomRun.loopState.terminationReason ? ` · ${currentWorkroomRun.loopState.terminationReason}` : ''}
+                </span>
+                <span className="flex-shrink-0">
+                  无进展 {currentWorkroomRun.loopState.noProgressCount}/{currentWorkroomRun.loopState.noProgressLimit}
+                </span>
+              </div>
+            )}
+            {currentWorkroomRun.finalReport && (
+              <div className="flex items-center justify-between gap-3 text-[#646a73]">
+                <span className="truncate">final report · 部署 {currentWorkroomRun.finalReport.deploymentStatus}</span>
+                <span className="flex-shrink-0">
+                  风险 {currentWorkroomRun.finalReport.unresolvedRisks.length} · 失败 {currentWorkroomRun.finalReport.failedItems.length}
+                </span>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -317,6 +336,12 @@ export default function MessageList({ onOpenArtifact }: { onOpenArtifact?: (arti
                     <div className="text-[10px] text-[#646a73] mt-1 truncate">
                       {run.participants.map((participant) => `${participant.targetUser.nickname || participant.targetUser.username}:${participant.state}`).join(' · ')}
                     </div>
+                    {run.loopState && (
+                      <div className="text-[10px] text-[#3370ff] mt-1 truncate">
+                        PM 循环 {run.loopState.status} · #{run.loopState.iteration}/{run.loopState.maxIterations}
+                        {run.finalReport ? ` · final report · 部署 ${run.finalReport.deploymentStatus}` : ''}
+                      </div>
+                    )}
                   </div>
                   <div className="flex items-center gap-2 flex-shrink-0">
                     <span className="text-[10px] font-bold text-[#3370ff] bg-[#e8f3ff] rounded px-2 py-1">

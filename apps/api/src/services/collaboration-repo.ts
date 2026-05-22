@@ -9,6 +9,9 @@ export type CollaborationRunRow = {
   question: string;
   context: string | null;
   plan: string | null;
+  runBrief: string | null;
+  loopState: string | null;
+  finalReport: string | null;
   handoffDigest: string | null;
   dispatchStrategy: string;
   triggerType: string;
@@ -90,7 +93,7 @@ export async function listCollaborationRunsByThread(threadId: string): Promise<C
 export async function insertCollaborationRun(input: CollaborationRunRow): Promise<void> {
   await prisma.$executeRaw`
     INSERT INTO collaboration_runs (
-      id, threadId, workroomThreadId, initiatorId, callbackToId, question, context, plan, handoffDigest, dispatchStrategy, triggerType,
+      id, threadId, workroomThreadId, initiatorId, callbackToId, question, context, plan, runBrief, loopState, finalReport, handoffDigest, dispatchStrategy, triggerType,
       searchEvidenceRefs, overrideReason, idempotencyKey, timeoutMs, state, errorMessage,
       canceledById, createdAt, startedAt, finishedAt, canceledAt, updatedAt
     ) VALUES (
@@ -102,6 +105,9 @@ export async function insertCollaborationRun(input: CollaborationRunRow): Promis
       ${input.question},
       ${input.context},
       ${input.plan},
+      ${input.runBrief},
+      ${input.loopState},
+      ${input.finalReport},
       ${input.handoffDigest},
       ${input.dispatchStrategy},
       ${input.triggerType},
@@ -135,6 +141,9 @@ export async function updateCollaborationRun(
       | 'canceledAt'
       | 'context'
       | 'plan'
+      | 'runBrief'
+      | 'loopState'
+      | 'finalReport'
       | 'handoffDigest'
       | 'dispatchStrategy'
       | 'searchEvidenceRefs'
@@ -155,6 +164,9 @@ export async function updateCollaborationRun(
       canceledAt = COALESCE(${input.canceledAt}, canceledAt),
       context = COALESCE(${input.context}, context),
       plan = COALESCE(${input.plan}, plan),
+      runBrief = COALESCE(${input.runBrief}, runBrief),
+      loopState = COALESCE(${input.loopState}, loopState),
+      finalReport = COALESCE(${input.finalReport}, finalReport),
       handoffDigest = COALESCE(${input.handoffDigest}, handoffDigest),
       dispatchStrategy = COALESCE(${input.dispatchStrategy}, dispatchStrategy),
       searchEvidenceRefs = COALESCE(${input.searchEvidenceRefs}, searchEvidenceRefs),

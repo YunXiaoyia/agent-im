@@ -71,6 +71,53 @@ export interface CollaborationParticipant {
   } | null;
 }
 
+export interface PmRunBrief {
+  requirementSummary: string;
+  goals: string[];
+  acceptanceCriteria: string[];
+  risks: string[];
+  termination: {
+    normal: string[];
+    failure: string[];
+    maxIterations: number;
+    maxDurationMs: number;
+    noProgressLimit: number;
+    humanGates: string[];
+  };
+}
+
+export interface PmControlledLoopState {
+  status: string;
+  iteration: number;
+  maxIterations: number;
+  noProgressCount: number;
+  noProgressLimit: number;
+  humanGateRequired: boolean;
+  humanGateReason: string | null;
+  terminationReason: string | null;
+  history: Array<{
+    iteration: number;
+    action: string;
+    summary: string;
+    progressMade: boolean;
+    completedCount: number;
+    failedCount: number;
+    pendingCount: number;
+    runningCount: number;
+    conflictCount: number;
+  }>;
+}
+
+export interface PmFinalReport {
+  status: string;
+  terminationReason: string;
+  deploymentStatus: string;
+  testResults: string[];
+  unresolvedRisks: string[];
+  failedItems: string[];
+  followUps: string[];
+}
+
 export interface CollaborationRun {
   id: string;
   threadId: string;
@@ -82,6 +129,9 @@ export interface CollaborationRun {
   question: string;
   context: string | null;
   plan: string | null;
+  runBrief: PmRunBrief | null;
+  loopState: PmControlledLoopState | null;
+  finalReport: PmFinalReport | null;
   dispatchStrategy: string;
   triggerType: string;
   state: string;

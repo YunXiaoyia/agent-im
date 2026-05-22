@@ -9,6 +9,7 @@ import {
   CollaborationRunState,
   CollaborationTaskPriority,
   CollaborationTriggerType,
+  PmLoopTerminationStatus,
   WorkspaceFileOperation,
   type ThreadDTO,
   type CollaborationRunDTO,
@@ -16,6 +17,10 @@ import {
   type AgentHandoffDigest,
   type AgentResultDigest,
   type AgentWorkspaceContext,
+  type PmControlledLoopState,
+  type PmFinalReport,
+  type PmLoopIterationSnapshot,
+  type PmRunBrief,
   type RunWorkspaceDTO,
 } from '@agent-im/shared';
 import { prisma } from '../prisma';
@@ -90,6 +95,9 @@ type CollaborationRow = {
   question: string;
   context: string | null;
   plan: string | null;
+  runBrief: string | null;
+  loopState: string | null;
+  finalReport: string | null;
   handoffDigest: string | null;
   dispatchStrategy: string;
   triggerType: string;
@@ -133,6 +141,7 @@ export interface CollaborationStartInput {
   idempotencyKey?: string;
   timeoutMs?: number;
   taskMetadata?: Record<string, DispatchTaskMetadata>;
+  loopPolicy?: PmLoopPolicyInput;
 }
 
 export interface CollaborationStartResult {
@@ -179,6 +188,22 @@ type AgentOutputSummary = {
   completedConclusions: string[];
   openQuestions: string[];
 };
+
+type PmLoopPolicyInput = {
+  maxIterations?: number;
+  maxDurationMs?: number;
+  noProgressLimit?: number;
+  humanGateRequired?: boolean;
+  humanGateReason?: string;
+};
+
+const DEFAULT_PM_LOOP_POLICY = {
+  maxIterations: 24,
+  maxDurationMs: 10 * 60 * 1000,
+  noProgressLimit: 4,
+};
+
+const PM_LOOP_HISTORY_LIMIT = 40;
 
 function createCollaborationError(message: string, statusCode = 400, code = 'BAD_REQUEST') {
   const error = new Error(message) as Error & { statusCode?: number; code?: string };
@@ -399,6 +424,241 @@ function buildPlan(question: string, tasks: PlannedCollaborationTask[]): string 
   ].join('\n');
 }
 
+function normalizeLoopPolicy(input?: PmLoopPolicyInput | null) {
+  const maxIterations =
+    input?.maxIterations && input.maxIterations > 0
+      ? Math.min(Math.floor(input.maxIterations), 100)
+      : DEFAULT_PM_LOOP_POLICY.maxIterations;
+  const maxDurationMs =
+    input?.maxDurationMs && input.maxDurationMs > 0
+      ? Math.min(Math.floor(input.maxDurationMs), 60 * 60 * 1000)
+      : DEFAULT_PM_LOOP_POLICY.maxDurationMs;
+  const noProgressLimit =
+    input?.noProgressLimit && input.noProgressLimit > 0
+      ? Math.min(Math.floor(input.noProgressLimit), 20)
+      : DEFAULT_PM_LOOP_POLICY.noProgressLimit;
+  return {
+    maxIterations,
+    maxDurationMs,
+    noProgressLimit,
+    humanGateRequired: input?.humanGateRequired ?? false,
+    humanGateReason: input?.humanGateReason?.trim() || null,
+  };
+}
+
+function roleResponsibility(role: string | null): string {
+  switch (role) {
+    case AgentRole.ARCHITECT:
+      return '拆解系统边界、关键依赖、接口和高风险决策。';
+    case AgentRole.DEV:
+      return '实现或细化可交付方案，产出可回流的文件、产物和工程结论。';
+    case AgentRole.QA:
+      return '验证验收标准、失败路径、回归风险和测试证据。';
+    case AgentRole.DESIGNER:
+      return '补齐界面结构、交互状态、视觉层级和可用性风险。';
+    default:
+      return '按当前 Agent 能力输出可执行结论、风险和下一步。';
+  }
+}
+
+function buildRunBrief(input: {
+  runId: string;
+  threadId: string;
+  workroomThreadId: string;
+  question: string;
+  context?: string | null;
+  tasks: PlannedCollaborationTask[];
+  loopPolicy?: PmLoopPolicyInput | null;
+}): PmRunBrief {
+  const policy = normalizeLoopPolicy(input.loopPolicy);
+  return {
+    runId: input.runId,
+    threadId: input.threadId,
+    workroomThreadId: input.workroomThreadId,
+    requirementSummary: input.context
+      ? `${summarizeText(input.question, 180)}；补充上下文：${summarizeText(input.context, 180)}`
+      : summarizeText(input.question, 240),
+    goals: [
+      '完成 PM 拆解后的必需子任务并收敛为可交付结论。',
+      '保留任务状态、失败、冲突、产物和测试证据，避免主线程刷屏。',
+      '将关键产物和最终结论回流到主线程与 run workspace。',
+    ],
+    tasks: input.tasks.map((task) => ({
+      targetAgentId: task.targetAgentId,
+      role: task.role,
+      title: task.taskTitle,
+      prompt: task.taskPrompt,
+      priority: task.priority,
+      dependsOn: task.dependsOn,
+      required: task.priority !== CollaborationTaskPriority.LOW,
+    })),
+    roleAssignments: input.tasks.map((task) => ({
+      agentUserId: task.targetAgentId,
+      role: task.role,
+      responsibility: roleResponsibility(task.role),
+    })),
+    acceptanceCriteria: [
+      '所有必需子任务达到终态，并且失败项已有降级或明确原因。',
+      '验收标准、关键产物、测试结果和未解决风险已形成可追踪记录。',
+      '最终报告已写入 workspace，并在主线程/工作室可见。',
+    ],
+    risks: [
+      '子 Agent 可能失败、超时或被取消，PM 需要记录失败并尝试保留部分成功。',
+      '同一产物或决策可能出现冲突，PM 必须进入冲突态或人工确认闸口。',
+      'workspace 是服务端本地目录和权限 allowlist，不等价于 OS 级隔离。',
+    ],
+    termination: {
+      normal: [
+        '所有必需子任务完成或已有可接受降级。',
+        '验收标准通过，并且关键产物、测试结果和最终报告已回流。',
+        '没有开放冲突或需人工确认的阻塞项。',
+      ],
+      failure: [
+        '必需子任务失败且无可用降级。',
+        '连续无进展达到阈值。',
+        '依赖缺失、权限不足或人工确认闸口未满足。',
+        '达到最大执行时长、预算或轮次上限。',
+      ],
+      maxIterations: policy.maxIterations,
+      maxDurationMs: policy.maxDurationMs,
+      noProgressLimit: policy.noProgressLimit,
+      humanGates: [
+        '开放冲突需要 PM 或用户选择。',
+        '部署、权限、预算或高风险变更需要用户确认。',
+        policy.humanGateRequired ? policy.humanGateReason || '调用方要求人工确认' : '',
+      ].filter(Boolean),
+    },
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+function buildInitialLoopState(input: {
+  runId: string;
+  runBrief: PmRunBrief;
+  loopPolicy?: PmLoopPolicyInput | null;
+}): PmControlledLoopState {
+  const policy = normalizeLoopPolicy(input.loopPolicy);
+  const now = new Date();
+  return {
+    runId: input.runId,
+    status: policy.humanGateRequired ? PmLoopTerminationStatus.NEEDS_CONFIRMATION : PmLoopTerminationStatus.RUNNING,
+    iteration: 0,
+    maxIterations: policy.maxIterations,
+    startedAt: now.toISOString(),
+    updatedAt: now.toISOString(),
+    deadlineAt: new Date(now.getTime() + policy.maxDurationMs).toISOString(),
+    noProgressCount: 0,
+    noProgressLimit: policy.noProgressLimit,
+    humanGateRequired: policy.humanGateRequired,
+    humanGateReason: policy.humanGateReason,
+    lastProgressKey: null,
+    terminationReason: policy.humanGateRequired ? policy.humanGateReason || 'Human confirmation gate is required before dispatch' : null,
+    normalTerminationCriteria: input.runBrief.termination.normal,
+    failureTerminationCriteria: input.runBrief.termination.failure,
+    history: [],
+  };
+}
+
+function markdownList(items: string[]): string[] {
+  return items.length > 0 ? items.map((item) => `- ${item}`) : ['- 无'];
+}
+
+function buildRunBriefDocument(runBrief: PmRunBrief): string {
+  return [
+    '# PM Run Brief',
+    '',
+    `- run: ${runBrief.runId}`,
+    `- thread: ${runBrief.threadId}`,
+    `- workroom: ${runBrief.workroomThreadId}`,
+    `- generatedAt: ${runBrief.generatedAt}`,
+    '',
+    '## 需求摘要',
+    runBrief.requirementSummary,
+    '',
+    '## 目标',
+    ...markdownList(runBrief.goals),
+    '',
+    '## 任务拆解',
+    ...runBrief.tasks.map((task) => {
+      const dependsOn = task.dependsOn.length ? task.dependsOn.join(', ') : 'none';
+      return `- ${task.title}（${task.role || 'AGENT'}，${task.priority}，required=${task.required}，dependsOn=${dependsOn}）：${task.prompt}`;
+    }),
+    '',
+    '## 角色分工',
+    ...runBrief.roleAssignments.map((assignment) => `- ${assignment.agentUserId}（${assignment.role || 'AGENT'}）：${assignment.responsibility}`),
+    '',
+    '## 验收标准',
+    ...markdownList(runBrief.acceptanceCriteria),
+    '',
+    '## 风险',
+    ...markdownList(runBrief.risks),
+    '',
+    '## 终止条件',
+    '### 正常终止',
+    ...markdownList(runBrief.termination.normal),
+    '',
+    '### 失败终止',
+    ...markdownList(runBrief.termination.failure),
+    '',
+    '### 循环边界',
+    `- maxIterations: ${runBrief.termination.maxIterations}`,
+    `- maxDurationMs: ${runBrief.termination.maxDurationMs}`,
+    `- noProgressLimit: ${runBrief.termination.noProgressLimit}`,
+    `- humanGates: ${runBrief.termination.humanGates.join('；') || 'none'}`,
+  ].join('\n');
+}
+
+function loopProgressKey(run: CollaborationRow): string {
+  const participantKey = run.participants
+    .map((participant) => `${participant.id}:${participant.state}:${participant.invocation?.state || 'NO_INVOCATION'}:${participant.resultDigest ? 'R' : '-'}`)
+    .join('|');
+  const conflictKey = run.conflicts.map((conflict) => `${conflict.id}:${conflict.state}`).join('|');
+  return `${run.state}|${participantKey}|${conflictKey}`;
+}
+
+function buildLoopSnapshot(input: {
+  run: CollaborationRow;
+  iteration: number;
+  action: PmLoopIterationSnapshot['action'];
+  summary: string;
+  progressMade: boolean;
+}): PmLoopIterationSnapshot {
+  const participantStates = Object.fromEntries(input.run.participants.map((participant) => [participant.id, participant.state]));
+  const states = input.run.participants.map((participant) => participant.state);
+  const failedStates = [
+    CollaborationParticipantState.FAILED,
+    CollaborationParticipantState.CANCELED,
+    CollaborationParticipantState.TIMED_OUT,
+    CollaborationParticipantState.SKIPPED,
+  ];
+  return {
+    iteration: input.iteration,
+    at: new Date().toISOString(),
+    action: input.action,
+    summary: input.summary,
+    participantStates,
+    completedCount: states.filter((state) => state === CollaborationParticipantState.COMPLETED).length,
+    failedCount: states.filter((state) => failedStates.includes(state as CollaborationParticipantState)).length,
+    pendingCount: states.filter((state) => state === CollaborationParticipantState.PENDING).length,
+    runningCount: states.filter((state) => state === CollaborationParticipantState.RUNNING).length,
+    skippedCount: states.filter((state) => state === CollaborationParticipantState.SKIPPED).length,
+    conflictCount: input.run.conflicts.filter((conflict) => conflict.state === CollaborationConflictState.OPEN).length,
+    progressMade: input.progressMade,
+  };
+}
+
+function appendLoopSnapshot(
+  state: PmControlledLoopState,
+  snapshot: PmLoopIterationSnapshot
+): PmControlledLoopState {
+  return {
+    ...state,
+    iteration: snapshot.iteration,
+    updatedAt: snapshot.at,
+    history: [...state.history, snapshot].slice(-PM_LOOP_HISTORY_LIMIT),
+  };
+}
+
 async function createWorkroomThread(input: {
   runId: string;
   parentThreadId: string;
@@ -586,6 +846,338 @@ function buildTaskWorkspaceDocument(input: {
   ].join('\n');
 }
 
+function buildLoopStateDocument(loopState: PmControlledLoopState): string {
+  return [
+    '# PM Controlled Loop State',
+    '',
+    `- run: ${loopState.runId}`,
+    `- status: ${loopState.status}`,
+    `- iteration: ${loopState.iteration}/${loopState.maxIterations}`,
+    `- startedAt: ${loopState.startedAt}`,
+    `- updatedAt: ${loopState.updatedAt}`,
+    `- deadlineAt: ${loopState.deadlineAt}`,
+    `- noProgressCount: ${loopState.noProgressCount}/${loopState.noProgressLimit}`,
+    `- humanGateRequired: ${loopState.humanGateRequired}`,
+    `- humanGateReason: ${loopState.humanGateReason || 'none'}`,
+    `- terminationReason: ${loopState.terminationReason || 'none'}`,
+    '',
+    '## 正常终止条件',
+    ...markdownList(loopState.normalTerminationCriteria),
+    '',
+    '## 失败终止条件',
+    ...markdownList(loopState.failureTerminationCriteria),
+    '',
+    '## 循环历史',
+    ...(
+      loopState.history.length
+        ? loopState.history.map((item) =>
+            `- #${item.iteration} ${item.action} progress=${item.progressMade} completed=${item.completedCount} failed=${item.failedCount} pending=${item.pendingCount} running=${item.runningCount} conflicts=${item.conflictCount}：${item.summary}`
+          )
+        : ['- 暂无']
+    ),
+  ].join('\n');
+}
+
+function buildFinalReportDocument(finalReport: PmFinalReport): string {
+  return [
+    '# PM Final Report',
+    '',
+    `- run: ${finalReport.runId}`,
+    `- status: ${finalReport.status}`,
+    `- generatedAt: ${finalReport.generatedAt}`,
+    `- terminationReason: ${finalReport.terminationReason}`,
+    '',
+    '## 最终产物链接',
+    ...(
+      finalReport.finalArtifactLinks.length
+        ? finalReport.finalArtifactLinks.map((artifact) => `- ${artifact.title} v${artifact.version}: artifact=${artifact.artifactId}, message=${artifact.messageId}`)
+        : ['- 无']
+    ),
+    '',
+    '## Workspace 文件',
+    ...(
+      finalReport.workspaceLinks.length
+        ? finalReport.workspaceLinks.map((file) => `- ${file.path}${file.contentType ? ` (${file.contentType})` : ''}`)
+        : ['- 无']
+    ),
+    '',
+    '## 部署状态',
+    finalReport.deploymentStatus,
+    '',
+    '## 测试结果',
+    ...markdownList(finalReport.testResults),
+    '',
+    '## 未解决风险',
+    ...markdownList(finalReport.unresolvedRisks),
+    '',
+    '## 失败项',
+    ...markdownList(finalReport.failedItems),
+    '',
+    '## 后续建议',
+    ...markdownList(finalReport.followUps),
+  ].join('\n');
+}
+
+async function persistPmDocument(input: {
+  run: CollaborationRow;
+  path: string;
+  content: string;
+  source: string;
+  messageId?: string | null;
+}) {
+  if (!input.run.workspace) {
+    return;
+  }
+  await writeWorkspaceFile({
+    workspaceId: input.run.workspace.id,
+    actorId: input.run.initiatorId,
+    path: input.path,
+    content: input.content,
+    contentType: 'text/markdown',
+    operation: WorkspaceFileOperation.PM_DOCUMENT,
+    messageId: input.messageId ?? null,
+    metadata: {
+      source: input.source,
+      collaborationId: input.run.id,
+    },
+    enforcePermission: false,
+  });
+}
+
+function parseLoopState(run: CollaborationRow): PmControlledLoopState | null {
+  return parseJsonObject<PmControlledLoopState>(run.loopState);
+}
+
+function parseRunBrief(run: CollaborationRow): PmRunBrief | null {
+  return parseJsonObject<PmRunBrief>(run.runBrief);
+}
+
+function fallbackLoopState(run: CollaborationRow): PmControlledLoopState {
+  const now = new Date();
+  const startedAt = run.startedAt || run.createdAt || now;
+  const runBrief = parseRunBrief(run);
+  return {
+    runId: run.id,
+    status: PmLoopTerminationStatus.RUNNING,
+    iteration: 0,
+    maxIterations: runBrief?.termination.maxIterations ?? DEFAULT_PM_LOOP_POLICY.maxIterations,
+    startedAt: startedAt.toISOString(),
+    updatedAt: now.toISOString(),
+    deadlineAt: new Date(startedAt.getTime() + (runBrief?.termination.maxDurationMs ?? DEFAULT_PM_LOOP_POLICY.maxDurationMs)).toISOString(),
+    noProgressCount: 0,
+    noProgressLimit: runBrief?.termination.noProgressLimit ?? DEFAULT_PM_LOOP_POLICY.noProgressLimit,
+    humanGateRequired: false,
+    humanGateReason: null,
+    lastProgressKey: null,
+    terminationReason: null,
+    normalTerminationCriteria: runBrief?.termination.normal ?? [
+      '所有必需子任务完成、验收标准通过、关键产物形成并回流。',
+    ],
+    failureTerminationCriteria: runBrief?.termination.failure ?? [
+      '必需子任务失败且无可用降级、连续无进展、依赖缺失、权限不足或达到上限。',
+    ],
+    history: [],
+  };
+}
+
+function applyLoopLimits(state: PmControlledLoopState, now = new Date()): PmControlledLoopState {
+  if (state.status !== PmLoopTerminationStatus.RUNNING) {
+    return state;
+  }
+  if (state.humanGateRequired) {
+    return {
+      ...state,
+      status: PmLoopTerminationStatus.NEEDS_CONFIRMATION,
+      terminationReason: state.humanGateReason || 'Human confirmation gate is required',
+    };
+  }
+  if (state.iteration > state.maxIterations) {
+    return {
+      ...state,
+      status: PmLoopTerminationStatus.FAILED,
+      terminationReason: `Reached maxIterations ${state.maxIterations}`,
+    };
+  }
+  if (now.getTime() > new Date(state.deadlineAt).getTime()) {
+    return {
+      ...state,
+      status: PmLoopTerminationStatus.FAILED,
+      terminationReason: `Reached maxDuration deadline ${state.deadlineAt}`,
+    };
+  }
+  if (state.noProgressCount >= state.noProgressLimit) {
+    return {
+      ...state,
+      status: PmLoopTerminationStatus.FAILED,
+      terminationReason: `No progress for ${state.noProgressCount} consecutive loop checks`,
+    };
+  }
+  return state;
+}
+
+async function recordPmLoopCheckpoint(input: {
+  run: CollaborationRow;
+  action: PmLoopIterationSnapshot['action'];
+  summary: string;
+  forceProgress?: boolean;
+  terminalStatus?: PmLoopTerminationStatus.NORMAL | PmLoopTerminationStatus.FAILED | PmLoopTerminationStatus.NEEDS_CONFIRMATION;
+  terminationReason?: string | null;
+}): Promise<PmControlledLoopState> {
+  const previous = parseLoopState(input.run) || fallbackLoopState(input.run);
+  const progressKey = loopProgressKey(input.run);
+  const progressMade = input.forceProgress === true || previous.lastProgressKey !== progressKey;
+  const snapshot = buildLoopSnapshot({
+    run: input.run,
+    iteration: previous.iteration + 1,
+    action: input.action,
+    summary: input.summary,
+    progressMade,
+  });
+  let nextState = appendLoopSnapshot(previous, snapshot);
+  nextState = {
+    ...nextState,
+    noProgressCount: progressMade ? 0 : previous.noProgressCount + 1,
+    lastProgressKey: progressMade ? progressKey : previous.lastProgressKey,
+  };
+
+  if (input.terminalStatus) {
+    nextState = {
+      ...nextState,
+      status: input.terminalStatus,
+      terminationReason: input.terminationReason || nextState.terminationReason,
+      humanGateRequired: input.terminalStatus === PmLoopTerminationStatus.NEEDS_CONFIRMATION,
+    };
+  } else {
+    nextState = applyLoopLimits(nextState);
+  }
+
+  await updateCollaborationRun(input.run.id, {
+    loopState: JSON.stringify(nextState),
+  });
+  await persistPmDocument({
+    run: input.run,
+    path: 'pm/loop-state.md',
+    content: buildLoopStateDocument(nextState),
+    source: 'collaboration.loopState',
+  });
+
+  if (input.run.workroomThreadId) {
+    await emitSystemMessage(
+      input.run.workroomThreadId,
+      [
+        `PM 循环进度：#${snapshot.iteration} ${snapshot.action}`,
+        `状态：${nextState.status}`,
+        `摘要：${snapshot.summary}`,
+        `进展：${snapshot.progressMade ? '有' : '无'}；无进展次数：${nextState.noProgressCount}/${nextState.noProgressLimit}`,
+        nextState.terminationReason ? `终止/闸口原因：${nextState.terminationReason}` : null,
+      ]
+        .filter(Boolean)
+        .join('\n')
+    );
+  }
+
+  return nextState;
+}
+
+function uniqueArtifactRefs(digests: AgentResultDigest[]): AgentResultDigest['artifactRefs'] {
+  const refs = digests.flatMap((digest) => digest.artifactRefs);
+  const byKey = new Map(refs.map((artifact) => [`${artifact.artifactId}:${artifact.versionId}`, artifact]));
+  return Array.from(byKey.values());
+}
+
+async function summarizeDeploymentStatus(run: CollaborationRow): Promise<string> {
+  const threadIds = [run.threadId, run.workroomThreadId].filter((value): value is string => Boolean(value));
+  if (threadIds.length === 0) {
+    return 'none';
+  }
+  const rows = await prisma.$queryRaw<Array<{ status: string; count: number }>>`
+    SELECT status, COUNT(*) AS count
+    FROM artifact_deployments
+    WHERE threadId = ${threadIds[0]}
+       OR threadId = ${threadIds[1] ?? threadIds[0]}
+    GROUP BY status
+    ORDER BY status ASC
+  `;
+  if (rows.length === 0) {
+    return 'none';
+  }
+  return rows.map((row) => `${row.status}:${Number(row.count)}`).join(', ');
+}
+
+async function buildFinalReport(run: CollaborationRow, loopState: PmControlledLoopState, terminationReason: string): Promise<PmFinalReport> {
+  const resultDigests = await collectParticipantResultDigests(run);
+  const finalArtifactLinks = uniqueArtifactRefs(resultDigests);
+  const qaResults = run.participants
+    .filter((participant) => participant.role === AgentRole.QA || /qa|test|测试|验收/i.test(participant.taskTitle || ''))
+    .map((participant) => {
+      const digest = parseJsonObject<AgentResultDigest>(participant.resultDigest) || participant.invocation?.resultDigest || null;
+      return digest?.summary
+        ? `${participant.targetUser.nickname || participant.targetUser.username}: ${digest.summary}`
+        : `${participant.targetUser.nickname || participant.targetUser.username}: ${participant.state}`;
+    });
+  const failedItems = run.participants
+    .filter((participant) =>
+      [
+        CollaborationParticipantState.FAILED,
+        CollaborationParticipantState.CANCELED,
+        CollaborationParticipantState.TIMED_OUT,
+        CollaborationParticipantState.SKIPPED,
+      ].includes(participant.state as CollaborationParticipantState)
+    )
+    .map((participant) => `${participant.taskTitle || participant.targetUserId}: ${participant.state}${participant.errorMessage ? ` - ${participant.errorMessage}` : ''}`);
+  const conflictRisks = run.conflicts
+    .filter((conflict) => conflict.state === CollaborationConflictState.OPEN)
+    .map((conflict) => `开放冲突 ${conflict.type}:${conflict.subjectKey}`);
+  const openQuestions = uniqueStrings(resultDigests.flatMap((digest) => digest.openQuestions), 12);
+  const workspaceLinks = (run.workspace?.files || []).map((file) => ({
+    path: file.path,
+    contentType: file.contentType,
+  }));
+  const status =
+    run.state === CollaborationRunState.COMPLETED
+      ? PmLoopTerminationStatus.NORMAL
+      : PmLoopTerminationStatus.FAILED;
+
+  return {
+    runId: run.id,
+    generatedAt: new Date().toISOString(),
+    status,
+    terminationReason,
+    finalArtifactLinks,
+    workspaceLinks,
+    deploymentStatus: await summarizeDeploymentStatus(run),
+    testResults: qaResults.length > 0 ? qaResults : ['未检测到 QA 子任务结果，需 QA 在 TT 阶段补充独立验证。'],
+    unresolvedRisks: uniqueStrings([...conflictRisks, ...openQuestions, loopState.terminationReason], 12),
+    failedItems,
+    followUps:
+      status === PmLoopTerminationStatus.NORMAL
+        ? ['基于最终报告继续发布或交付给用户。']
+        : [
+            failedItems.length ? '重试或降级失败子任务。' : '',
+            conflictRisks.length ? '由 PM 或用户处理开放冲突。' : '',
+            loopState.terminationReason ? `处理终止原因：${loopState.terminationReason}` : '',
+          ].filter(Boolean),
+  };
+}
+
+async function persistFinalReportForRun(input: {
+  run: CollaborationRow;
+  loopState: PmControlledLoopState;
+  terminationReason: string;
+}): Promise<PmFinalReport> {
+  const finalReport = await buildFinalReport(input.run, input.loopState, input.terminationReason);
+  await updateCollaborationRun(input.run.id, {
+    finalReport: JSON.stringify(finalReport),
+  });
+  await persistPmDocument({
+    run: input.run,
+    path: 'pm/final-report.md',
+    content: buildFinalReportDocument(finalReport),
+    source: 'collaboration.finalReport',
+  });
+  return finalReport;
+}
+
 function buildParticipantHandoffDigest(input: {
   baseDigest: AgentHandoffDigest;
   participantId: string;
@@ -714,6 +1306,9 @@ function toDto(run: CollaborationRow): CollaborationRunDTO {
     question: run.question,
     context: run.context,
     plan: run.plan,
+    runBrief: parseJsonObject<PmRunBrief>(run.runBrief),
+    loopState: parseJsonObject<PmControlledLoopState>(run.loopState),
+    finalReport: parseJsonObject<PmFinalReport>(run.finalReport),
     handoffDigest: parseJsonObject<AgentHandoffDigest>(run.handoffDigest),
     dispatchStrategy: 'parallel',
     triggerType: run.triggerType as CollaborationTriggerType,
@@ -831,10 +1426,10 @@ async function persistParticipantState(participantId: string, state: Collaborati
   });
 }
 
-async function startReadyParticipants(collaborationId: string): Promise<void> {
+async function startReadyParticipants(collaborationId: string): Promise<number> {
   const run = await loadCollaboration(collaborationId);
   if (!run || TERMINAL_RUN_STATES.includes(run.state as CollaborationRunState)) {
-    return;
+    return 0;
   }
 
   const completedTargetIds = new Set(
@@ -843,6 +1438,7 @@ async function startReadyParticipants(collaborationId: string): Promise<void> {
       .map((participant) => participant.targetUserId)
   );
   const pending = run.participants.filter((participant) => participant.state === CollaborationParticipantState.PENDING);
+  let dispatchedCount = 0;
   pending.sort((left, right) => {
     const priorityRank = {
       [CollaborationTaskPriority.HIGH]: 0,
@@ -861,7 +1457,9 @@ async function startReadyParticipants(collaborationId: string): Promise<void> {
 
     await persistParticipantState(participant.id, CollaborationParticipantState.RUNNING);
     void dispatchSingleInvocation(participant.invocationId);
+    dispatchedCount += 1;
   }
+  return dispatchedCount;
 }
 
 async function markBlockedDependents(collaborationId: string): Promise<void> {
@@ -1017,7 +1615,7 @@ async function buildParentContextDigest(run: CollaborationRow): Promise<AgentHan
 
 async function settleCollaboration(collaborationId: string): Promise<CollaborationRunDTO | null> {
   await markBlockedDependents(collaborationId);
-  await startReadyParticipants(collaborationId);
+  const dispatchedCount = await startReadyParticipants(collaborationId);
 
   const run = await loadCollaboration(collaborationId);
   if (!run) {
@@ -1026,6 +1624,58 @@ async function settleCollaboration(collaborationId: string): Promise<Collaborati
 
   if (TERMINAL_RUN_STATES.includes(run.state as CollaborationRunState)) {
     return toDto(run);
+  }
+
+  if (dispatchedCount > 0) {
+    const dispatchLoopState = await recordPmLoopCheckpoint({
+      run,
+      action: 'DISPATCH_READY',
+      summary: `PM 补派 ${dispatchedCount} 个依赖已满足的子任务。`,
+      forceProgress: true,
+    });
+    if (dispatchLoopState.status === PmLoopTerminationStatus.FAILED) {
+      await updateCollaborationRun(collaborationId, {
+        state: CollaborationRunState.FAILED,
+        finishedAt: new Date(),
+        errorMessage: dispatchLoopState.terminationReason || 'PM controlled loop reached a failure bound',
+      });
+      const failedRun = await loadCollaboration(collaborationId);
+      if (failedRun) {
+        await persistFinalReportForRun({
+          run: failedRun,
+          loopState: dispatchLoopState,
+          terminationReason: dispatchLoopState.terminationReason || 'PM controlled loop reached a failure bound',
+        });
+        return toDto((await loadCollaboration(collaborationId)) || failedRun);
+      }
+    }
+  }
+
+  const loopStateBeforeCheck = await recordPmLoopCheckpoint({
+    run,
+    action: 'CHECK_STATUS',
+    summary: 'PM 检查子任务状态、依赖、失败和冲突，准备决定继续派发或终止。',
+  });
+  if (loopStateBeforeCheck.status === PmLoopTerminationStatus.FAILED) {
+    await updateCollaborationRun(collaborationId, {
+      state: CollaborationRunState.FAILED,
+      finishedAt: new Date(),
+      errorMessage: loopStateBeforeCheck.terminationReason || 'PM controlled loop reached a failure bound',
+    });
+    const refreshedForLimit = await loadCollaboration(collaborationId);
+    if (refreshedForLimit) {
+      await persistFinalReportForRun({
+        run: refreshedForLimit,
+        loopState: loopStateBeforeCheck,
+        terminationReason: loopStateBeforeCheck.terminationReason || 'PM controlled loop reached a failure bound',
+      });
+      await emitSystemMessage(
+        refreshedForLimit.threadId,
+        `Collaboration FAILED: ${loopStateBeforeCheck.terminationReason || 'PM controlled loop reached a failure bound'}`
+      );
+      return toDto((await loadCollaboration(collaborationId)) || refreshedForLimit);
+    }
+    return null;
   }
 
   const states = run.participants.map((participant) => participant.state);
@@ -1063,6 +1713,27 @@ async function settleCollaboration(collaborationId: string): Promise<Collaborati
             ? CollaborationRunState.FAILED
             : CollaborationRunState.FAILED;
   const parentDigest = await buildParentContextDigest(refreshed);
+  const terminalSummary =
+    nextState === CollaborationRunState.COMPLETED
+      ? '所有必需子任务完成，验收标准与关键回流记录已形成。'
+      : nextState === CollaborationRunState.CONFLICTED
+        ? '子任务完成但存在开放冲突，需要 PM 或用户处理。'
+        : nextState === CollaborationRunState.PARTIAL
+          ? '部分子任务失败或被跳过，已保留可用结果并记录降级。'
+          : '必需子任务失败且没有可用成功结果。';
+  const terminalLoopState = await recordPmLoopCheckpoint({
+    run: refreshed,
+    action:
+      nextState === CollaborationRunState.CONFLICTED
+        ? 'HANDLE_CONFLICT'
+        : hasFailure
+          ? 'HANDLE_FAILURE'
+          : 'MERGE_RESULTS',
+    summary: terminalSummary,
+    forceProgress: true,
+    terminalStatus: nextState === CollaborationRunState.COMPLETED ? PmLoopTerminationStatus.NORMAL : PmLoopTerminationStatus.FAILED,
+    terminationReason: terminalSummary,
+  });
 
   await updateCollaborationRun(collaborationId, {
     state: nextState,
@@ -1087,6 +1758,12 @@ async function settleCollaboration(collaborationId: string): Promise<Collaborati
     return null;
   }
 
+  const finalReport = await persistFinalReportForRun({
+    run: updated,
+    loopState: terminalLoopState,
+    terminationReason: terminalLoopState.terminationReason || terminalSummary,
+  });
+
   const summary = updated.participants
     .map((participant) => `${participant.targetUser.nickname || participant.targetUser.username}: ${participant.state}`)
     .join('; ');
@@ -1097,12 +1774,14 @@ async function settleCollaboration(collaborationId: string): Promise<Collaborati
     updated.conflicts.length > 0
       ? `; conflicts: ${updated.conflicts.map((conflict) => `${conflict.type}:${conflict.subjectKey}`).join(', ')}`
       : '';
-  await emitSystemMessage(updated.threadId, `Collaboration ${nextState}: ${summary}${resultSummary}${conflictSummary}`);
+  const finalReportSummary = `; finalReport: pm/final-report.md; deployment: ${finalReport.deploymentStatus}; risks: ${finalReport.unresolvedRisks.length}`;
+  await emitSystemMessage(updated.threadId, `Collaboration ${nextState}: ${summary}${resultSummary}${conflictSummary}${finalReportSummary}`);
   if (updated.workroomThreadId) {
-    await emitSystemMessage(updated.workroomThreadId, `工作室结论已回流主线程：Collaboration ${nextState}: ${summary}${resultSummary}${conflictSummary}`);
+    await emitSystemMessage(updated.workroomThreadId, `工作室结论已回流主线程：Collaboration ${nextState}: ${summary}${resultSummary}${conflictSummary}${finalReportSummary}`);
   }
 
-  return toDto(updated);
+  const finalUpdated = await loadCollaboration(collaborationId);
+  return finalUpdated ? toDto(finalUpdated) : toDto(updated);
 }
 
 async function emitParticipantCompletionLog(run: CollaborationRow, participant: ParticipantWithUser, state: CollaborationParticipantState) {
@@ -1338,6 +2017,20 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
     targets,
     question: input.question,
   });
+  const runBrief = buildRunBrief({
+    runId,
+    threadId: input.threadId,
+    workroomThreadId: workroomThread.id,
+    question: input.question,
+    context: input.context || null,
+    tasks,
+    loopPolicy: input.loopPolicy,
+  });
+  let loopState = buildInitialLoopState({
+    runId,
+    runBrief,
+    loopPolicy: input.loopPolicy,
+  });
   await insertCollaborationRun({
     id: runId,
     threadId: input.threadId,
@@ -1347,6 +2040,9 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
     question: input.question,
     context: input.context || null,
     plan: null,
+    runBrief: JSON.stringify(runBrief),
+    loopState: JSON.stringify(loopState),
+    finalReport: null,
     handoffDigest: null,
     dispatchStrategy: 'parallel',
     triggerType: input.triggerType,
@@ -1386,6 +2082,19 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
   await writeWorkspaceFile({
     workspaceId: workspace.id,
     actorId: input.initiatorId,
+    path: 'pm/run-brief.md',
+    content: buildRunBriefDocument(runBrief),
+    contentType: 'text/markdown',
+    operation: WorkspaceFileOperation.PM_DOCUMENT,
+    messageId: anchorMessage.message.id,
+    metadata: {
+      source: 'collaboration.runBrief',
+    },
+    enforcePermission: false,
+  });
+  await writeWorkspaceFile({
+    workspaceId: workspace.id,
+    actorId: input.initiatorId,
     path: 'pm/plan.md',
     content: buildWorkspacePlanDocument({
       question: input.question,
@@ -1403,6 +2112,29 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
     },
     enforcePermission: false,
   });
+  const runAfterWorkspace = await loadCollaboration(runId);
+  if (runAfterWorkspace) {
+    const initialSnapshot = buildLoopSnapshot({
+      run: runAfterWorkspace,
+      iteration: 1,
+      action: input.loopPolicy?.humanGateRequired ? 'WRITE_PROGRESS' : 'START',
+      summary: input.loopPolicy?.humanGateRequired
+        ? `等待人工确认：${input.loopPolicy.humanGateReason || '调用方要求人工确认'}`
+        : 'PM 已生成 run brief、计划和任务文档，准备派发可执行子任务。',
+      progressMade: true,
+    });
+    loopState = appendLoopSnapshot(loopState, initialSnapshot);
+    await updateCollaborationRun(runId, {
+      loopState: JSON.stringify(loopState),
+    });
+    await persistPmDocument({
+      run: runAfterWorkspace,
+      path: 'pm/loop-state.md',
+      content: buildLoopStateDocument(loopState),
+      source: 'collaboration.loopState',
+      messageId: anchorMessage.message.id,
+    });
+  }
   const baseHandoffDigest = await buildBaseHandoffDigest({
     runId,
     threadId: workroomThread.id,
@@ -1419,6 +2151,17 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
     plan,
     handoffDigest: JSON.stringify(baseHandoffDigest),
   });
+
+  if (input.loopPolicy?.humanGateRequired) {
+    await emitSystemMessage(
+      workroomThread.id,
+      `PM 循环进入人工确认闸口：${input.loopPolicy.humanGateReason || '调用方要求人工确认'}\nrun：${runId}\nworkspace：${workspace.relativePath}`
+    );
+    await emitSystemMessage(
+      input.threadId,
+      `PM 协作已生成 run brief，但等待人工确认后再派发子任务：${input.loopPolicy.humanGateReason || '调用方要求人工确认'}\nrun：${runId}`
+    );
+  }
 
   for (const targetUserId of targets) {
     const task = taskByTargetId.get(targetUserId)!;
@@ -1515,7 +2258,9 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
     );
   }
 
-  await startReadyParticipants(runId);
+  if (!input.loopPolicy?.humanGateRequired) {
+    await startReadyParticipants(runId);
+  }
 
   const updated = await loadCollaboration(runId);
   if (!updated) {
@@ -1524,15 +2269,25 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
 
   emitCollaborationUpdate(toDto(updated));
 
-  if (input.timeoutMs && input.timeoutMs > 0) {
+  const effectiveTimeoutMs = input.timeoutMs && input.timeoutMs > 0 ? input.timeoutMs : normalizeLoopPolicy(input.loopPolicy).maxDurationMs;
+  if (effectiveTimeoutMs > 0) {
     const timeout = setTimeout(async () => {
-      await cancelOutstandingInvocations(runId, input.initiatorId);
       const latest = await loadCollaboration(runId);
       if (!latest) {
         return;
       }
+      if (TERMINAL_RUN_STATES.includes(latest.state as CollaborationRunState)) {
+        collaborationTimeouts.delete(runId);
+        return;
+      }
 
-      await detectConflicts(latest);
+      await cancelOutstandingInvocations(runId, input.initiatorId);
+      const latestAfterCancel = await loadCollaboration(runId);
+      if (!latestAfterCancel) {
+        return;
+      }
+
+      await detectConflicts(latestAfterCancel);
       const latestWithConflicts = await loadCollaboration(runId);
       if (!latestWithConflicts) {
         return;
@@ -1548,14 +2303,33 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
         ].includes(state as CollaborationParticipantState)
       );
       const hasOpenConflict = latestWithConflicts.conflicts.some((conflict) => conflict.state === CollaborationConflictState.OPEN);
+      const allTerminal = participantStates.every((state) => TERMINAL_PARTICIPANT_STATES.includes(state as CollaborationParticipantState));
       const nextState = hasOpenConflict
         ? CollaborationRunState.CONFLICTED
-        : hasSuccess
+        : hasSuccess && hasFailure
           ? CollaborationRunState.PARTIAL
-          : hasFailure
-            ? CollaborationRunState.FAILED
-            : CollaborationRunState.TIMED_OUT;
+          : hasSuccess
+            ? CollaborationRunState.COMPLETED
+            : hasFailure || allTerminal
+              ? CollaborationRunState.FAILED
+              : CollaborationRunState.TIMED_OUT;
       const parentDigest = await buildParentContextDigest(latestWithConflicts);
+      const timeoutSummary =
+        nextState === CollaborationRunState.COMPLETED
+          ? '子任务在超时检查前已全部完成，PM 正常收敛。'
+          : nextState === CollaborationRunState.TIMED_OUT
+          ? '达到协作超时上限，未形成可用完成结果。'
+          : nextState === CollaborationRunState.CONFLICTED
+            ? '达到协作超时上限且存在开放冲突。'
+            : '达到协作超时上限，保留已完成结果并记录部分失败。';
+      const timeoutLoopState = await recordPmLoopCheckpoint({
+        run: latestWithConflicts,
+        action: nextState === CollaborationRunState.CONFLICTED ? 'HANDLE_CONFLICT' : 'HANDLE_FAILURE',
+        summary: timeoutSummary,
+        forceProgress: true,
+        terminalStatus: nextState === CollaborationRunState.COMPLETED ? PmLoopTerminationStatus.NORMAL : PmLoopTerminationStatus.FAILED,
+        terminationReason: timeoutSummary,
+      });
 
       await updateCollaborationRun(runId, {
         state: nextState,
@@ -1572,9 +2346,23 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
 
       const updatedLatest = await loadCollaboration(runId);
       if (updatedLatest) {
+        await persistFinalReportForRun({
+          run: updatedLatest,
+          loopState: timeoutLoopState,
+          terminationReason: timeoutLoopState.terminationReason || timeoutSummary,
+        });
+        const finalLatest = await loadCollaboration(runId);
+        if (finalLatest?.workroomThreadId) {
+          await emitSystemMessage(finalLatest.workroomThreadId, `PM 最终报告已写入 workspace：pm/final-report.md\n终止原因：${timeoutSummary}`);
+        }
+        if (finalLatest) {
+          emitCollaborationUpdate(toDto(finalLatest));
+          return;
+        }
         emitCollaborationUpdate(toDto(updatedLatest));
       }
-    }, input.timeoutMs);
+    }, effectiveTimeoutMs);
+    timeout.unref?.();
     collaborationTimeouts.set(runId, timeout);
   }
 
@@ -1587,6 +2375,8 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
     metadata: {
       targets,
       plan,
+      runBrief,
+      loopPolicy: normalizeLoopPolicy(input.loopPolicy),
       dispatchStrategy: 'parallel',
       tasks,
       triggerType: input.triggerType,
@@ -1626,6 +2416,23 @@ export async function cancelCollaborationRun(collaborationId: string, canceledBy
     finishedAt: new Date(),
     errorMessage: 'Collaboration canceled',
   });
+
+  const loadedBeforeReport = await loadCollaboration(collaborationId);
+  if (loadedBeforeReport) {
+    const cancelLoopState = await recordPmLoopCheckpoint({
+      run: loadedBeforeReport,
+      action: 'TERMINATE',
+      summary: 'PM 受控循环由用户取消，停止补派任务并保留已完成结果。',
+      forceProgress: true,
+      terminalStatus: PmLoopTerminationStatus.FAILED,
+      terminationReason: 'Collaboration canceled by user',
+    });
+    await persistFinalReportForRun({
+      run: loadedBeforeReport,
+      loopState: cancelLoopState,
+      terminationReason: 'Collaboration canceled by user',
+    });
+  }
 
   if (collaboration.workroomThreadId) {
     await emitSystemMessage(collaboration.workroomThreadId, `工作室已取消：run ${collaboration.id}`);

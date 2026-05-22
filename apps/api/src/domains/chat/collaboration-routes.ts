@@ -49,6 +49,28 @@ function parseTaskMetadata(value: unknown): Record<string, DispatchTaskMetadata>
   return Object.keys(parsed).length > 0 ? parsed : undefined;
 }
 
+function parsePositiveInteger(value: unknown, max: number): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return undefined;
+  }
+  const parsed = Math.floor(value);
+  return parsed > 0 ? Math.min(parsed, max) : undefined;
+}
+
+function parseLoopPolicy(value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  const raw = value as Record<string, unknown>;
+  return {
+    maxIterations: parsePositiveInteger(raw.maxIterations, 100),
+    maxDurationMs: parsePositiveInteger(raw.maxDurationMs, 60 * 60 * 1000),
+    noProgressLimit: parsePositiveInteger(raw.noProgressLimit, 20),
+    humanGateRequired: typeof raw.humanGateRequired === 'boolean' ? raw.humanGateRequired : undefined,
+    humanGateReason: typeof raw.humanGateReason === 'string' ? raw.humanGateReason : undefined,
+  };
+}
+
 export async function threadCollaborationRoutes(app: FastifyInstance) {
   app.post('/:id/collaborations', { preHandler: [(app as any).authenticate] }, async (request, reply) => {
     const userId = (request as any).user.userId;
@@ -74,6 +96,7 @@ export async function threadCollaborationRoutes(app: FastifyInstance) {
         idempotencyKey: body.idempotencyKey,
         timeoutMs: typeof body.timeoutMs === 'number' ? body.timeoutMs : undefined,
         taskMetadata: parseTaskMetadata(body.taskMetadata),
+        loopPolicy: parseLoopPolicy(body.loopPolicy),
       });
 
       return reply.status(result.created ? 201 : 200).send({ collaboration: result.collaboration });

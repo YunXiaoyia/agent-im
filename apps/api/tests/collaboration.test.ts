@@ -929,6 +929,188 @@ describe('TT-13 Collaboration orchestration', () => {
     expect(finalEvent.handoffDigest.completedConclusions.join('\n')).toContain('QA 已收到上下文摘要');
   });
 
+  it('should persist PM run brief, controlled loop state, final report, and workspace PM documents', async () => {
+    const agents = await prisma.user.findMany({
+      where: { type: 'AGENT' },
+      include: { agentConfig: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const devAgent = agents.find((agent) => agent.agentConfig?.role === 'DEV');
+    const qaAgent = agents.find((agent) => agent.agentConfig?.role === 'QA');
+    if (!devAgent || !qaAgent) throw new Error('DEV or QA agent not found');
+
+    agentRegistry.register(
+      devAgent.id,
+      new ControlledAgentService({
+        text: [
+          '已完成结论：实现已完成并生成文档产物。',
+          '```artifact document title="受控循环交付物"',
+          '# 受控循环交付物',
+          '- PM 文档已落盘。',
+          '```',
+        ].join('\n'),
+        delayMs: 20,
+      })
+    );
+    agentRegistry.register(
+      qaAgent.id,
+      new ControlledAgentService({
+        text: '已完成结论：QA 验收通过，run brief、loop state 和 final report 可追踪。',
+        delayMs: 20,
+      })
+    );
+
+    const threadId = await createThreadWithMembers([devAgent.id, qaAgent.id]);
+    const res = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/collaborations`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: {
+        targets: [devAgent.id, qaAgent.id],
+        question: '交付一个带 PM 受控循环文档的功能',
+        context: '必须写入 run workspace，并可从主线程和工作室追踪。',
+        callbackTo: aliceId,
+        triggerType: 'manual',
+        loopPolicy: {
+          maxIterations: 8,
+          maxDurationMs: 300000,
+          noProgressLimit: 3,
+        },
+        taskMetadata: {
+          [devAgent.id]: {
+            role: 'DEV',
+            taskTitle: '实现受控循环',
+            taskPrompt: '实现 PM 受控循环状态与文档产出。',
+            priority: 'HIGH',
+          },
+          [qaAgent.id]: {
+            role: 'QA',
+            taskTitle: '验收受控循环',
+            taskPrompt: '验证 PM 文档、循环边界、终止条件和最终报告。',
+            priority: 'NORMAL',
+            dependsOn: [devAgent.id],
+          },
+        },
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    const { collaboration } = JSON.parse(res.payload);
+    expect(collaboration.runBrief.requirementSummary).toContain('PM 受控循环文档');
+    expect(collaboration.runBrief.termination).toMatchObject({
+      maxIterations: 8,
+      maxDurationMs: 300000,
+      noProgressLimit: 3,
+    });
+    expect(collaboration.loopState.status).toBe('RUNNING');
+    expect(collaboration.loopState.history[0].action).toBe('START');
+    expect(collaboration.workspace.files.map((file: any) => file.path)).toEqual(
+      expect.arrayContaining(['pm/run-brief.md', 'pm/plan.md', 'pm/loop-state.md'])
+    );
+
+    await waitForCondition(async () => {
+      const latest = await server.inject({
+        method: 'GET',
+        url: `/api/collaborations/${collaboration.id}`,
+        headers: { authorization: `Bearer ${aliceToken}` },
+      });
+      const body = JSON.parse(latest.payload);
+      return body.collaboration.state === 'COMPLETED' && body.collaboration.finalReport;
+    }, 10000);
+
+    const latest = await server.inject({
+      method: 'GET',
+      url: `/api/collaborations/${collaboration.id}`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+    });
+    const body = JSON.parse(latest.payload);
+    expect(body.collaboration.loopState.status).toBe('NORMAL');
+    expect(body.collaboration.loopState.history.some((item: any) => item.action === 'CHECK_STATUS')).toBe(true);
+    expect(body.collaboration.loopState.history.some((item: any) => item.action === 'MERGE_RESULTS')).toBe(true);
+    expect(body.collaboration.finalReport).toMatchObject({
+      status: 'NORMAL',
+      deploymentStatus: 'none',
+    });
+    expect(body.collaboration.finalReport.finalArtifactLinks.some((artifact: any) => artifact.title === '受控循环交付物')).toBe(true);
+    expect(body.collaboration.finalReport.testResults.join('\n')).toContain('QA 验收通过');
+    expect(body.collaboration.workspace.files.map((file: any) => file.path)).toEqual(
+      expect.arrayContaining(['pm/run-brief.md', 'pm/loop-state.md', 'pm/final-report.md'])
+    );
+
+    const briefRes = await server.inject({
+      method: 'GET',
+      url: `/api/workspaces/${body.collaboration.workspace.id}/files?path=pm/run-brief.md&agentUserId=${devAgent.id}`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+    });
+    expect(briefRes.statusCode).toBe(200);
+    expect(JSON.parse(briefRes.payload).file.content).toContain('PM Run Brief');
+    expect(JSON.parse(briefRes.payload).file.content).toContain('maxIterations: 8');
+
+    const finalReportRes = await server.inject({
+      method: 'GET',
+      url: `/api/workspaces/${body.collaboration.workspace.id}/files?path=pm/final-report.md&agentUserId=${qaAgent.id}`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+    });
+    expect(finalReportRes.statusCode).toBe(200);
+    expect(JSON.parse(finalReportRes.payload).file.content).toContain('PM Final Report');
+
+    const mainSummary = await prisma.message.findFirst({
+      where: { threadId, type: 'SYSTEM', content: { contains: 'finalReport: pm/final-report.md' } },
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(mainSummary?.content).toContain('Collaboration COMPLETED');
+  });
+
+  it('should stop PM loop at a human confirmation gate without dispatching child invocations', async () => {
+    const agents = await prisma.user.findMany({
+      where: { type: 'AGENT' },
+      include: { agentConfig: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const devAgent = agents.find((agent) => agent.agentConfig?.role === 'DEV');
+    if (!devAgent) throw new Error('DEV agent not found');
+
+    const devService = new ControlledAgentService({ text: 'should not run', delayMs: 20 });
+    agentRegistry.register(devAgent.id, devService);
+
+    const threadId = await createThreadWithMembers([devAgent.id]);
+    const res = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/collaborations`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: {
+        targets: [devAgent.id],
+        question: '需要预算确认后再执行',
+        callbackTo: aliceId,
+        triggerType: 'manual',
+        loopPolicy: {
+          humanGateRequired: true,
+          humanGateReason: '需要用户确认预算',
+          maxIterations: 5,
+        },
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    const { collaboration } = JSON.parse(res.payload);
+    expect(collaboration.loopState.status).toBe('NEEDS_CONFIRMATION');
+    expect(collaboration.loopState.humanGateRequired).toBe(true);
+    expect(collaboration.loopState.terminationReason).toContain('预算');
+    expect(collaboration.participants[0].state).toBe('PENDING');
+    expect(devService.contexts).toHaveLength(0);
+
+    await waitForMs(80);
+    const latest = await server.inject({
+      method: 'GET',
+      url: `/api/collaborations/${collaboration.id}`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+    });
+    const body = JSON.parse(latest.payload);
+    expect(body.collaboration.state).toBe('RUNNING');
+    expect(body.collaboration.participants[0].state).toBe('PENDING');
+    expect(body.collaboration.workspace.files.map((file: any) => file.path)).toEqual(
+      expect.arrayContaining(['pm/run-brief.md', 'pm/loop-state.md'])
+    );
+  });
+
   it('should block collaboration start from non-member websocket client', async () => {
     const agents = await prisma.user.findMany({ where: { type: 'AGENT' }, orderBy: { createdAt: 'asc' } });
     const target = agents[0];
