@@ -369,6 +369,119 @@ type InvocationContext = {
   >;
 };
 
+type PmHandoff = { targetAgentId: string; message: string };
+
+function stripMentionSyntax(content: string): string {
+  return content.replace(/@[a-zA-Z0-9_\-\u4e00-\u9fa5]+/g, '').replace(/\s+/g, ' ').trim();
+}
+
+function looksLikeWorkRequest(content: string): boolean {
+  const normalized = content.toLowerCase();
+  return [
+    '做',
+    '开发',
+    '实现',
+    '网页',
+    '网页版',
+    '需求',
+    'prd',
+    'spec',
+    '安排',
+    '项目',
+    'build',
+    'create',
+    'implement',
+    'feature',
+    'app',
+  ].some((keyword) => normalized.includes(keyword));
+}
+
+function roleAssignment(role: string): string {
+  switch (role) {
+    case 'ARCHITECT':
+      return '输出技术 spec：系统拆分、状态/数据模型、接口契约、关键流程、风险和实现边界。';
+    case 'DEV':
+      return '负责实现 spec：前端页面/交互、必要后端接口、状态管理和集成细节；如果范围过大先给文件级实施计划。';
+    case 'QA':
+      return '输出测试 spec：核心验收标准、功能用例、边界条件、回归点和自动化测试建议。';
+    case 'DESIGNER':
+      return '输出设计 spec：页面布局、交互状态、视觉层级、组件规范和可用性注意事项。';
+    default:
+      return '基于你的角色输出可执行 spec，并明确交付物、风险和下一步。';
+  }
+}
+
+async function buildPmOrchestrationPlan(input: {
+  invocation: InvocationRow;
+  sourceMessage: NonNullable<Awaited<ReturnType<typeof getMessageWithSenderById>>>;
+  availableAgents: string[];
+}): Promise<{ plan: string; handoffs: PmHandoff[] } | null> {
+  if (input.invocation.depth >= 1 || input.invocation.origin === AgentInvocationOrigin.COLLABORATION) {
+    return null;
+  }
+
+  const pmConfig = await prisma.agentConfig.findUnique({ where: { userId: input.invocation.agentUserId } });
+  if (pmConfig?.role !== 'PM') {
+    return null;
+  }
+
+  const request = stripMentionSyntax(input.sourceMessage.content);
+  if (!looksLikeWorkRequest(request)) {
+    return null;
+  }
+
+  const targetAgents = await prisma.user.findMany({
+    where: {
+      id: { in: input.availableAgents.filter((agentId) => agentId !== input.invocation.agentUserId) },
+      type: 'AGENT',
+    },
+    include: { agentConfig: true },
+    orderBy: { createdAt: 'asc' },
+  });
+
+  const eligibleAgents = targetAgents.filter((agent) => agent.agentConfig);
+  if (eligibleAgents.length === 0) {
+    return null;
+  }
+
+  const title = request || '未命名需求';
+  const assignments = eligibleAgents.map((agent) => {
+    const role = agent.agentConfig!.role;
+    const name = agent.nickname || agent.username;
+    return {
+      agent,
+      role,
+      name,
+      task: roleAssignment(role),
+    };
+  });
+
+  const plan = [
+    '',
+    '',
+    '---',
+    '### PM 编排计划',
+    '#### PRD 草案',
+    `- 需求：${title}`,
+    '- 目标：交付一个可用、可验收的网页版功能，而不是只停留在口头建议。',
+    '- 用户故事：用户可以打开网页完成核心流程，并获得清晰的状态反馈。',
+    '- 验收标准：核心功能可操作、状态可见、异常路径有反馈、主要交互在桌面浏览器可用。',
+    '',
+    '#### 任务拆分',
+    ...assignments.map(({ agent, role, name, task }) => `- @${agent.username} (${name}, ${role})：${task}`),
+    '',
+    '我已按当前群内真实智能体发起子任务，请各角色直接给出自己的 spec/实现计划。',
+  ].join('\n');
+
+  return {
+    plan,
+    handoffs: assignments.map(({ agent, role, task }) => ({
+      targetAgentId: agent.id,
+      message: `PM 子任务：围绕「${title}」，请作为 ${role} ${task}`,
+    })),
+  };
+}
+
 async function loadInvocationContext(invocationId: string): Promise<InvocationContext> {
   const invocation = await findInvocationById(invocationId);
   if (!invocation) {
@@ -515,6 +628,27 @@ export async function dispatchSingleInvocation(invocationId: string) {
       });
     }
 
+    const orchestration =
+      a2aHandoffs.length === 0
+        ? await buildPmOrchestrationPlan({
+            invocation,
+            sourceMessage,
+            availableAgents,
+          })
+        : null;
+    if (orchestration) {
+      chunks.splice(0, chunks.length, orchestration.plan);
+      a2aHandoffs.push(...orchestration.handoffs);
+      io?.to(`thread:${invocation.threadId}`).emit('message:stream', {
+        invocationId: invocation.id,
+        messageId: placeholder.id,
+        threadId: invocation.threadId,
+        agentId: invocation.agentUserId,
+        chunk: orchestration.plan,
+        mode: 'replace',
+      });
+    }
+
     await prisma.message.update({
       where: { id: placeholder.id },
       data: { content: chunks.join('') || '(no response)' },
@@ -524,15 +658,19 @@ export async function dispatchSingleInvocation(invocationId: string) {
 
     if (completed && invocation.depth < 1 && invocation.origin !== AgentInvocationOrigin.COLLABORATION && a2aHandoffs.length > 0) {
       const agentConfig = await prisma.agentConfig.findUnique({ where: { userId: invocation.agentUserId } });
-      const strategy = (agentConfig?.parameters ? JSON.parse(agentConfig.parameters)?.a2aStrategy : null) || 'serial';
+      const strategy = orchestration
+        ? 'parallel'
+        : (agentConfig?.parameters ? JSON.parse(agentConfig.parameters)?.a2aStrategy : null) || 'serial';
       const handoffs =
         strategy === 'parallel'
-          ? availableAgents
-              .filter((agentId: string) => agentId !== invocation.agentUserId)
-              .map((targetAgentId: string) => ({
-                targetAgentId,
-                message: a2aHandoffs[0]?.message || '',
-              }))
+          ? orchestration
+            ? a2aHandoffs
+            : availableAgents
+                .filter((agentId: string) => agentId !== invocation.agentUserId)
+                .map((targetAgentId: string) => ({
+                  targetAgentId,
+                  message: a2aHandoffs[0]?.message || '',
+                }))
           : [a2aHandoffs[0]];
 
       for (const handoff of handoffs.filter(Boolean) as Array<{ targetAgentId: string; message: string }>) {

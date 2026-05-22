@@ -47,11 +47,13 @@ interface ChatState {
   typingAgents: Record<string, { agentId: string; agentName: string }[]>;
   streamChunks: Record<string, string>;
   setThreads: (threads: Thread[]) => void;
+  updateThread: (thread: Thread) => void;
+  removeThread: (threadId: string) => void;
   setCurrentThread: (thread: Thread | null) => void;
   setMessages: (messages: Message[]) => void;
   addMessage: (message: Message) => void;
   updateMessage: (messageId: string, content: string) => void;
-  appendStreamChunk: (messageId: string, chunk: string) => void;
+  appendStreamChunk: (messageId: string, chunk: string, mode?: 'append' | 'replace') => void;
   setOnlineUsers: (users: User[]) => void;
   setUsers: (users: User[]) => void;
   setAgents: (agents: Agent[]) => void;
@@ -92,6 +94,17 @@ export const useChatStore = create<ChatState>((set) => ({
   typingAgents: {},
   streamChunks: {},
   setThreads: (threads) => set({ threads }),
+  updateThread: (thread) =>
+    set((state) => ({
+      threads: state.threads.map((item) => (item.id === thread.id ? { ...item, ...thread } : item)),
+      currentThread: state.currentThread?.id === thread.id ? { ...state.currentThread, ...thread } : state.currentThread,
+    })),
+  removeThread: (threadId) =>
+    set((state) => ({
+      threads: state.threads.filter((thread) => thread.id !== threadId),
+      currentThread: state.currentThread?.id === threadId ? null : state.currentThread,
+      messages: state.currentThread?.id === threadId ? [] : state.messages,
+    })),
   setCurrentThread: (thread) => set({ currentThread: thread, messages: [] }),
   setMessages: (messages) => set({ messages }),
   addMessage: (message) => set((state) => ({ messages: [...state.messages, message] })),
@@ -110,9 +123,12 @@ export const useChatStore = create<ChatState>((set) => ({
     set((state) => ({
       messages: state.messages.map((m) => (m.id === messageId ? { ...m, content } : m)),
     })),
-  appendStreamChunk: (messageId, chunk) =>
+  appendStreamChunk: (messageId, chunk, mode = 'append') =>
     set((state) => ({
-      streamChunks: { ...state.streamChunks, [messageId]: (state.streamChunks[messageId] || '') + chunk },
+      streamChunks: {
+        ...state.streamChunks,
+        [messageId]: mode === 'replace' ? chunk : (state.streamChunks[messageId] || '') + chunk,
+      },
     })),
   setOnlineUsers: (users) => set({ onlineUsers: users }),
   setUsers: (users) => set({ users }),

@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useChatStore } from '../store/chatStore';
+import { useAuthStore } from '../store/authStore';
 import { threadApi } from '../services/api';
+import { uniqueUsersById } from '../utils/users';
 
 interface Props {
   onClose: () => void;
@@ -12,10 +14,11 @@ export default function NewThreadModal({ onClose, onCreated }: Props) {
   const [name, setName] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
+  const currentUser = useAuthStore((state) => state.user);
   const users = useChatStore((state) => state.users);
   const agents = useChatStore((state) => state.agents);
 
-  const allUsers = [...users, ...agents].filter((u) => u.type !== 'SYSTEM');
+  const allUsers = uniqueUsersById([...users, ...agents]).filter((user) => user.id !== currentUser?.id);
 
   const toggleUser = (id: string) => {
     setSelectedIds((prev) =>

@@ -148,6 +148,71 @@ describe('Thread API', () => {
     });
     expect(res.statusCode).toBe(403);
   });
+
+  it('PATCH /api/threads/:id - should rename group thread', async () => {
+    const createRes = await server.inject({
+      method: 'POST',
+      url: '/api/threads',
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: { type: 'GROUP', name: 'Old Group', memberIds: [bobId] },
+    });
+    const { thread } = JSON.parse(createRes.payload);
+
+    const res = await server.inject({
+      method: 'PATCH',
+      url: `/api/threads/${thread.id}`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: { name: 'New Group' },
+    });
+
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.payload);
+    expect(body.thread.name).toBe('New Group');
+  });
+
+  it('PATCH /api/threads/:id - should reject direct thread rename', async () => {
+    const res = await server.inject({
+      method: 'PATCH',
+      url: `/api/threads/${directThreadId}`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: { name: 'Direct Name' },
+    });
+
+    expect(res.statusCode).toBe(400);
+  });
+
+  it('DELETE /api/threads/:id - should remove current user from thread list', async () => {
+    const createRes = await server.inject({
+      method: 'POST',
+      url: '/api/threads',
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: { type: 'GROUP', name: 'Hide Me', memberIds: [bobId] },
+    });
+    const { thread } = JSON.parse(createRes.payload);
+
+    const res = await server.inject({
+      method: 'DELETE',
+      url: `/api/threads/${thread.id}`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+    });
+    expect(res.statusCode).toBe(204);
+
+    const aliceList = await server.inject({
+      method: 'GET',
+      url: '/api/threads',
+      headers: { authorization: `Bearer ${aliceToken}` },
+    });
+    const aliceBody = JSON.parse(aliceList.payload);
+    expect(aliceBody.threads.some((item: any) => item.id === thread.id)).toBe(false);
+
+    const bobList = await server.inject({
+      method: 'GET',
+      url: '/api/threads',
+      headers: { authorization: `Bearer ${bobToken}` },
+    });
+    const bobBody = JSON.parse(bobList.payload);
+    expect(bobBody.threads.some((item: any) => item.id === thread.id)).toBe(true);
+  });
 });
 
 describe('Message API', () => {
@@ -229,5 +294,23 @@ describe('Message API', () => {
       headers: { authorization: `Bearer ${charlieToken}` },
     });
     expect(res.statusCode).toBe(403);
+  });
+
+  it('POST /api/threads/:id/messages - should reject mentions outside thread', async () => {
+    const charlieToken = await registerAndLogin(`charlie_msg_${Date.now()}`);
+    const charlieMe = await server.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: { authorization: `Bearer ${charlieToken}` },
+    });
+    const charlieId = JSON.parse(charlieMe.payload).user.id;
+
+    const res = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/messages`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: { content: 'Hi @charlie', mentions: [charlieId] },
+    });
+    expect(res.statusCode).toBe(400);
   });
 });

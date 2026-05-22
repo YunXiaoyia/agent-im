@@ -16,16 +16,31 @@ export async function messageRoutes(app: FastifyInstance) {
       return reply.status(400).send({ error: 'Content is required' });
     }
 
+    const explicitMentions = Array.isArray(mentions) ? Array.from(new Set(mentions as string[])) : [];
+
     const access = await assertThreadMember(threadId, userId);
     if (!access.ok) {
       return reply.status(access.statusCode).send({ error: access.error });
+    }
+
+    if (explicitMentions.length > 0) {
+      const memberCount = await prisma.threadMember.count({
+        where: {
+          threadId,
+          userId: { in: explicitMentions },
+        },
+      });
+
+      if (memberCount !== explicitMentions.length) {
+        return reply.status(400).send({ error: 'Mentions must be members of the thread' });
+      }
     }
 
     const result = await sendUserMessage({
       threadId,
       senderId: userId,
       content,
-      explicitMentions: mentions || [],
+      explicitMentions,
       requestKey: clientRequestId || null,
       origin: AgentInvocationOrigin.REST,
     });

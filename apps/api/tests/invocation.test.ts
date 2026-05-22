@@ -484,4 +484,72 @@ describe('T11: Agent Invocation lifecycle', () => {
     expect(child!.rootInvocationId).toBe(parent!.rootInvocationId);
     expect(child!.depth).toBe(1);
   });
+
+  it('PM should orchestrate real thread agents when provider only returns text', async () => {
+    const agents = await prisma.user.findMany({
+      where: { type: 'AGENT' },
+      include: { agentConfig: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const pmAgent = agents.find((agent) => agent.agentConfig?.role === 'PM');
+    const devAgent = agents.find((agent) => agent.agentConfig?.role === 'DEV');
+    const qaAgent = agents.find((agent) => agent.agentConfig?.role === 'QA');
+    if (!pmAgent || !devAgent || !qaAgent) throw new Error('PM, DEV or QA agent not found');
+
+    overrideAgent(
+      pmAgent.id,
+      new ControlledAgentService({
+        text: '我整理一下需求。',
+        delayMs: 10,
+      })
+    );
+    overrideAgent(
+      devAgent.id,
+      new ControlledAgentService({
+        text: 'DEV spec ready',
+        delayMs: 10,
+      })
+    );
+    overrideAgent(
+      qaAgent.id,
+      new ControlledAgentService({
+        text: 'QA spec ready',
+        delayMs: 10,
+      })
+    );
+
+    const threadId = await createThreadWithAgents([pmAgent.id, devAgent.id, qaAgent.id]);
+    const socket = await createSocket(aliceToken);
+    const streamEvents: any[] = [];
+    socket.onServerEvent('message:stream', (payload) => streamEvents.push(payload));
+    await socket.emitClientEvent('thread:join', { threadId });
+    await socket.emitClientEvent('message:send', {
+      threadId,
+      content: `@${pmAgent.username} 安排人员做一个番茄钟的网页版`,
+      mentions: [pmAgent.id],
+      clientRequestId: `pm-orchestration-${Date.now()}`,
+    });
+
+    await waitForCondition(async () => {
+      const rows = await getInvocationsForThread(threadId);
+      return (
+        rows.some((row) => row.agentUserId === pmAgent.id && row.state === 'COMPLETED') &&
+        rows.some((row) => row.agentUserId === devAgent.id && row.state === 'COMPLETED') &&
+        rows.some((row) => row.agentUserId === qaAgent.id && row.state === 'COMPLETED')
+      );
+    }, 5000);
+
+    const rows = await getInvocationsForThread(threadId);
+    const parent = rows.find((row) => row.agentUserId === pmAgent.id);
+    const childAgents = rows.filter((row) => row.parentInvocationId === parent?.id).map((row) => row.agentUserId);
+    expect(childAgents).toEqual(expect.arrayContaining([devAgent.id, qaAgent.id]));
+
+    const pmMessage = await prisma.message.findFirst({
+      where: { threadId, senderId: pmAgent.id, content: { contains: 'PM 编排计划' } },
+    });
+    expect(pmMessage?.content).toContain(`@${devAgent.username}`);
+    expect(pmMessage?.content).toContain(`@${qaAgent.username}`);
+    expect(pmMessage?.content).not.toContain('我整理一下需求。');
+    expect(streamEvents.some((event) => event.mode === 'replace' && event.chunk.includes('PM 编排计划'))).toBe(true);
+  });
 });

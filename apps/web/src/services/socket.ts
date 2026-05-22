@@ -113,10 +113,10 @@ export function connectSocket() {
     }
   });
 
-  socket.on('message:stream', ({ messageId, chunk }) => {
+  socket.on('message:stream', ({ messageId, chunk, mode }) => {
     const currentThread = useChatStore.getState().currentThread;
     if (currentThread) {
-      useChatStore.getState().appendStreamChunk(messageId, chunk);
+      useChatStore.getState().appendStreamChunk(messageId, chunk, mode);
     }
   });
 
