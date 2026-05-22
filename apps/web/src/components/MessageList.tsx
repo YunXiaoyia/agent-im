@@ -1,5 +1,5 @@
 import { useEffect, useRef, memo } from 'react';
-import { useChatStore } from '../store/chatStore';
+import { ArtifactSummary, useChatStore } from '../store/chatStore';
 
 function formatTime(iso: string) {
   const d = new Date(iso);
@@ -116,7 +116,33 @@ function renderContent(content: string) {
   });
 }
 
-export default function MessageList() {
+function artifactIcon(kind: ArtifactSummary['kind']) {
+  switch (kind) {
+    case 'WEB':
+      return '⌁';
+    case 'DOCUMENT':
+      return '¶';
+    case 'CODE':
+      return '</>';
+    default:
+      return '□';
+  }
+}
+
+function artifactLabel(kind: ArtifactSummary['kind']) {
+  switch (kind) {
+    case 'WEB':
+      return '网页';
+    case 'DOCUMENT':
+      return '文档';
+    case 'CODE':
+      return '代码';
+    default:
+      return '产物';
+  }
+}
+
+export default function MessageList({ onOpenArtifact }: { onOpenArtifact?: (artifact: ArtifactSummary) => void }) {
   const messages = useChatStore((state) => state.messages);
   const streamChunks = useChatStore((state) => state.streamChunks);
   const currentThread = useChatStore((state) => state.currentThread);
@@ -229,6 +255,29 @@ export default function MessageList() {
                       }`}
                     >
                       <div className="whitespace-pre-wrap break-words">{renderContent(displayContent)}</div>
+                      {msg.artifacts && msg.artifacts.length > 0 && (
+                        <div className="mt-3 pt-3 border-t border-gray-200/80 space-y-2">
+                          {msg.artifacts.map((artifact) => (
+                            <button
+                              key={artifact.id}
+                              type="button"
+                              onClick={() => onOpenArtifact?.(artifact)}
+                              className="w-full text-left flex items-center gap-3 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 hover:border-blue-300 hover:bg-blue-50 transition-colors"
+                            >
+                              <span className="w-9 h-9 rounded-md bg-white border border-gray-200 flex items-center justify-center text-xs font-semibold text-blue-700 flex-shrink-0">
+                                {artifactIcon(artifact.kind)}
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block text-sm font-medium text-gray-900 truncate">{artifact.title}</span>
+                                <span className="block text-xs text-gray-500">
+                                  {artifactLabel(artifact.kind)} · v{artifact.latestVersion.version} · {artifact.versionCount} 个版本
+                                </span>
+                              </span>
+                              <span className="text-xs text-blue-700 font-medium">打开</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     {/* Time */}

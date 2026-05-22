@@ -34,7 +34,53 @@ export interface Message {
   type: string;
   content: string;
   mentions: string[];
+  artifacts: ArtifactSummary[];
   createdAt: string;
+}
+
+export interface ArtifactSummary {
+  id: string;
+  threadId: string;
+  messageId: string;
+  kind: 'WEB' | 'DOCUMENT' | 'CODE';
+  title: string;
+  latestVersion: ArtifactVersion;
+  versionCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Artifact extends ArtifactSummary {
+  versions: ArtifactVersion[];
+  deployments: ArtifactDeployment[];
+}
+
+export interface ArtifactVersion {
+  id: string;
+  artifactId: string;
+  version: number;
+  title: string;
+  content: string;
+  contentType: string;
+  metadata: Record<string, unknown> | null;
+  sourceMessageId: string | null;
+  createdById: string;
+  createdAt: string;
+}
+
+export interface ArtifactDeployment {
+  id: string;
+  artifactId: string;
+  versionId: string;
+  threadId: string;
+  actorId: string;
+  status: string;
+  previewUrl: string | null;
+  publishedUrl: string | null;
+  errorMessage: string | null;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 interface ChatState {

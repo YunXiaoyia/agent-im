@@ -5,6 +5,7 @@ import { agentRegistry } from './agent-registry';
 import { createAuditLog } from './audit-log';
 import { agentRuntimeRegistry } from './agent-runtime';
 import { buildInvocationDto, buildMessageDto, createSystemMessage } from './chat-messages';
+import { listArtifactsForMessages, syncArtifactsForMessage } from './artifacts';
 import { notifyInvocationFinalized } from './invocation-observer';
 import {
   findInvocationById,
@@ -127,8 +128,9 @@ async function fetchThreadMessageContext(threadId: string): Promise<MessageDTO[]
     take: 20,
     include: { sender: true },
   });
+  const artifactMap = await listArtifactsForMessages(recentMessages.map((message) => message.id));
 
-  return recentMessages.reverse().map((message) => buildMessageDto(message));
+  return recentMessages.reverse().map((message) => buildMessageDto({ ...message, artifacts: artifactMap[message.id] || [] }));
 }
 
 async function fetchAgentSkills(agentUserId: string): Promise<SkillDTO[]> {
@@ -265,7 +267,13 @@ async function finalizeInvocation(
       include: { sender: true },
     });
     if (updatedMessage) {
-      io?.to(`thread:${invocation.threadId}`).emit('message:new', buildMessageDto(updatedMessage));
+      const artifacts = await syncArtifactsForMessage({
+        threadId: invocation.threadId,
+        messageId: updatedMessage.id,
+        createdById: invocation.agentUserId,
+        content: updatedMessage.content,
+      });
+      io?.to(`thread:${invocation.threadId}`).emit('message:new', buildMessageDto({ ...updatedMessage, artifacts }));
     }
   } else if (invocation.placeholderMessageId) {
     const placeholder = await prisma.message.findUnique({

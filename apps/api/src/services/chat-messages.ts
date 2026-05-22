@@ -1,5 +1,6 @@
 import { AgentInvocationDTO, AgentInvocationOrigin, AgentInvocationState, MessageDTO } from '@agent-im/shared';
 import { prisma } from '../prisma';
+import { type ArtifactSummaryDTO } from '@agent-im/shared';
 
 export function buildMessageDto(message: {
   id: string;
@@ -17,6 +18,7 @@ export function buildMessageDto(message: {
     status: string;
     createdAt: Date;
   };
+  artifacts?: ArtifactSummaryDTO[];
 }): MessageDTO {
   return {
     id: message.id,
@@ -33,6 +35,7 @@ export function buildMessageDto(message: {
     type: message.type as any,
     content: message.content,
     mentions: message.mentions ? JSON.parse(message.mentions) : [],
+    artifacts: message.artifacts || [],
     createdAt: message.createdAt.toISOString(),
   };
 }

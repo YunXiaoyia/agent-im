@@ -30,6 +30,20 @@ export enum MessageType {
   TOOL_RESULT = 'TOOL_RESULT',
 }
 
+export enum ArtifactKind {
+  WEB = 'WEB',
+  DOCUMENT = 'DOCUMENT',
+  CODE = 'CODE',
+}
+
+export enum ArtifactDeploymentStatus {
+  PENDING = 'PENDING',
+  RUNNING = 'RUNNING',
+  SUCCEEDED = 'SUCCEEDED',
+  FAILED = 'FAILED',
+  ROLLED_BACK = 'ROLLED_BACK',
+}
+
 export enum AgentInvocationState {
   PENDING = 'PENDING',
   RUNNING = 'RUNNING',
@@ -119,7 +133,53 @@ export interface MessageDTO {
   type: MessageType;
   content: string;
   mentions: string[];
+  artifacts: ArtifactSummaryDTO[];
   createdAt: string;
+}
+
+export interface ArtifactSummaryDTO {
+  id: string;
+  threadId: string;
+  messageId: string;
+  kind: ArtifactKind;
+  title: string;
+  latestVersion: ArtifactVersionDTO;
+  versionCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ArtifactDTO extends ArtifactSummaryDTO {
+  versions: ArtifactVersionDTO[];
+  deployments: ArtifactDeploymentDTO[];
+}
+
+export interface ArtifactVersionDTO {
+  id: string;
+  artifactId: string;
+  version: number;
+  title: string;
+  content: string;
+  contentType: string;
+  metadata: Record<string, unknown> | null;
+  sourceMessageId: string | null;
+  createdById: string;
+  createdAt: string;
+}
+
+export interface ArtifactDeploymentDTO {
+  id: string;
+  artifactId: string;
+  versionId: string;
+  threadId: string;
+  actorId: string;
+  status: ArtifactDeploymentStatus;
+  previewUrl: string | null;
+  publishedUrl: string | null;
+  errorMessage: string | null;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface SkillDTO {

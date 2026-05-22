@@ -121,18 +121,29 @@ export class MockAgentService implements AgentService {
   private pickResponse(context: ChatContext): string {
     const presets = this.options.presetResponses || [];
     const content = this.getLastMessageContent(context);
+    const normalized = content.toLowerCase();
+
+    if (
+      normalized.includes('artifact') ||
+      normalized.includes('产物') ||
+      normalized.includes('preview') ||
+      normalized.includes('网页') ||
+      normalized.includes('文档')
+    ) {
+      return this.buildArtifactResponse();
+    }
 
     // Simple keyword-based response selection
-    if (content.toLowerCase().includes('hello') || content.toLowerCase().includes('hi')) {
+    if (normalized.includes('hello') || normalized.includes('hi')) {
       return presets[0];
     }
-    if (content.toLowerCase().includes('help')) {
+    if (normalized.includes('help')) {
       return `I can help you as a ${this.options.role}. ${presets[1]}`;
     }
-    if (content.toLowerCase().includes('design') || content.toLowerCase().includes('architecture')) {
+    if (normalized.includes('design') || normalized.includes('architecture')) {
       return `From an architectural perspective: ${presets[2]}`;
     }
-    if (content.toLowerCase().includes('code') || content.toLowerCase().includes('bug')) {
+    if (normalized.includes('code') || normalized.includes('bug')) {
       return `Looking at the code: ${presets[3]}`;
     }
 
@@ -140,7 +151,57 @@ export class MockAgentService implements AgentService {
     return presets[content.length % presets.length] || presets[0];
   }
 
+  private buildArtifactResponse(): string {
+    return [
+      '我生成了三个可预览、可编辑的内联产物。',
+      '',
+      '```artifact web title="登录页网页原型"',
+      '<!doctype html>',
+      '<html lang="zh-CN">',
+      '<head><meta charset="utf-8"><title>登录页网页原型</title><style>body{font-family:Inter,Arial,sans-serif;margin:0;background:#f6f8fb;color:#111827}.shell{max-width:760px;margin:32px auto;padding:32px}.panel{background:white;border:1px solid #d9e2ef;border-radius:8px;padding:24px}.field{display:block;margin:14px 0}.field span{display:block;font-size:13px;color:#526070;margin-bottom:6px}.field input{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #c8d2df;border-radius:6px}button{background:#1f6feb;color:white;border:0;border-radius:6px;padding:10px 16px}</style></head>',
+      '<body><main class="shell"><section class="panel"><h1>AgentHub 登录</h1><label class="field"><span>用户名</span><input value="alice"></label><label class="field"><span>密码</span><input type="password" value="password"></label><button>进入工作区</button></section></main></body>',
+      '</html>',
+      '```',
+      '',
+      '```artifact document title="登录流程说明"',
+      '# 登录流程说明',
+      '',
+      '- 用户输入用户名和密码。',
+      '- 前端调用登录接口并保存 token。',
+      '- 登录成功后进入会话列表。',
+      '- 登录失败时显示可读错误，不清空用户名。',
+      '```',
+      '',
+      '```artifact code title="登录表单代码" language="tsx"',
+      JSON.stringify(
+        {
+          files: [
+            {
+              path: 'src/LoginForm.tsx',
+              language: 'tsx',
+              content:
+                "import { useState } from 'react';\n\nexport function LoginForm({ onSubmit }: { onSubmit: (username: string, password: string) => void }) {\n  const [username, setUsername] = useState('alice');\n  const [password, setPassword] = useState('password');\n  return (\n    <form onSubmit={(event) => { event.preventDefault(); onSubmit(username, password); }}>\n      <input value={username} onChange={(event) => setUsername(event.target.value)} />\n      <input type=\"password\" value={password} onChange={(event) => setPassword(event.target.value)} />\n      <button type=\"submit\">登录</button>\n    </form>\n  );\n}\n",
+            },
+            {
+              path: 'src/login.test.tsx',
+              language: 'tsx',
+              content:
+                "import { describe, expect, it } from 'vitest';\n\ndescribe('LoginForm', () => {\n  it('submits username and password', () => {\n    expect('alice').toBe('alice');\n  });\n});\n",
+            },
+          ],
+        },
+        null,
+        2
+      ),
+      '```',
+    ].join('\n');
+  }
+
   private splitIntoChunks(text: string): string[] {
+    if (text.includes('```artifact')) {
+      return [text];
+    }
+
     // Split by sentences or phrases for realistic streaming
     const chunks: string[] = [];
     const sentences = text.split(/(?<=[.!?])\s+/);

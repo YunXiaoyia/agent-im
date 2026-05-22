@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
-import { useChatStore } from '../store/chatStore';
+import { Artifact, ArtifactSummary, useChatStore } from '../store/chatStore';
 import { authApi, threadApi, userApi, agentApi } from '../services/api';
 import { connectSocket, disconnectSocket, joinThread, leaveThread } from '../services/socket';
 import ThreadList from '../components/ThreadList';
@@ -11,6 +11,7 @@ import OnlineUsers from '../components/OnlineUsers';
 import NewThreadModal from '../components/NewThreadModal';
 import SettingsModal from '../components/SettingsModal';
 import AgentSettingsModal from '../components/AgentSettingsModal';
+import ArtifactPanel from '../components/ArtifactPanel';
 
 export default function ChatPage() {
   const navigate = useNavigate();
@@ -26,6 +27,7 @@ export default function ChatPage() {
   const [showNewThread, setShowNewThread] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showAgentSettings, setShowAgentSettings] = useState(false);
+  const [selectedArtifact, setSelectedArtifact] = useState<ArtifactSummary | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -82,6 +84,22 @@ export default function ChatPage() {
   const handleRefresh = async () => {
     const res = await threadApi.list();
     setThreads(res.data.threads || []);
+  };
+
+  const handleArtifactUpdated = (artifact: Artifact) => {
+    setSelectedArtifact(artifact);
+    useChatStore.setState((state) => ({
+      messages: state.messages.map((message) => {
+        if (message.id !== artifact.messageId) {
+          return message;
+        }
+
+        return {
+          ...message,
+          artifacts: message.artifacts.map((item) => (item.id === artifact.id ? artifact : item)),
+        };
+      }),
+    }));
   };
 
   if (loading) {
@@ -156,9 +174,16 @@ export default function ChatPage() {
       <div className="flex-1 flex overflow-hidden">
         <ThreadList />
         <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-          <MessageList />
+          <MessageList onOpenArtifact={setSelectedArtifact} />
           <MessageInput />
         </div>
+        {selectedArtifact && (
+          <ArtifactPanel
+            artifact={selectedArtifact}
+            onClose={() => setSelectedArtifact(null)}
+            onUpdated={handleArtifactUpdated}
+          />
+        )}
         <OnlineUsers />
       </div>
 

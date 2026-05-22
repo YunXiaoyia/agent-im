@@ -7,6 +7,7 @@ import { userRoutes } from './domains/auth/user-routes';
 import { threadRoutes } from './domains/chat/thread-routes';
 import { messageRoutes } from './domains/chat/message-routes';
 import { collaborationRoutes, threadCollaborationRoutes } from './domains/chat/collaboration-routes';
+import { artifactRoutes } from './domains/chat/artifact-routes';
 import { agentRoutes } from './domains/agents/routes';
 import { createSocketServer } from './websocket';
 import { registerDefaultAgents } from './services/agent-init';
@@ -36,6 +37,7 @@ app.register(userRoutes, { prefix: '/api/users' });
 app.register(threadRoutes, { prefix: '/api/threads' });
 app.register(messageRoutes, { prefix: '/api/threads' });
 app.register(threadCollaborationRoutes, { prefix: '/api/threads' });
+app.register(artifactRoutes, { prefix: '/api/threads' });
 app.register(collaborationRoutes, { prefix: '/api' });
 app.register(agentRoutes, { prefix: '/api/agents' });
 

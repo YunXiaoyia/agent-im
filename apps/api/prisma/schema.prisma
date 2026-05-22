@@ -30,6 +30,9 @@ model User {
   ownedInvocations     AgentInvocation[] @relation("AgentInvocationAgentUser")
   triggeredInvocations AgentInvocation[] @relation("AgentInvocationTriggerUser")
   canceledInvocations  AgentInvocation[] @relation("AgentInvocationCanceledByUser")
+  createdArtifacts     Artifact[] @relation("ArtifactCreatedByUser")
+  createdArtifactVersions ArtifactVersion[] @relation("ArtifactVersionCreatedByUser")
+  artifactDeployments  ArtifactDeployment[] @relation("ArtifactDeploymentActor")
 
   @@map("users")
 }
@@ -61,6 +64,8 @@ model Thread {
   messages    Message[]
   invocations AgentInvocation[]
   collaborations CollaborationRun[]
+  artifacts   Artifact[]
+  artifactDeployments ArtifactDeployment[]
 
   @@map("threads")
 }
@@ -93,9 +98,80 @@ model Message {
   sourceInvocations AgentInvocation[]  @relation("SourceMessageInvocation")
   outputInvocations AgentInvocation[]  @relation("OutputMessageInvocation")
   errorInvocations  AgentInvocation[]  @relation("ErrorMessageInvocation")
+  artifacts          Artifact[]         @relation("MessageArtifacts")
+  artifactVersions   ArtifactVersion[]  @relation("ArtifactVersionSourceMessage")
 
   @@unique([threadId, senderId, requestKey])
   @@map("messages")
+}
+
+model Artifact {
+  id          String   @id @default(uuid())
+  threadId    String
+  messageId   String
+  createdById String
+  kind        String
+  title       String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  thread      Thread            @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  message     Message           @relation("MessageArtifacts", fields: [messageId], references: [id], onDelete: Cascade)
+  createdBy   User              @relation("ArtifactCreatedByUser", fields: [createdById], references: [id], onDelete: Cascade)
+  versions    ArtifactVersion[]
+  deployments ArtifactDeployment[]
+
+  @@unique([messageId, kind, title])
+  @@index([threadId, createdAt])
+  @@index([messageId])
+  @@map("artifacts")
+}
+
+model ArtifactVersion {
+  id              String   @id @default(uuid())
+  artifactId      String
+  version         Int
+  title           String
+  content         String
+  contentType     String
+  metadata        String?
+  sourceMessageId String?
+  createdById     String
+  createdAt       DateTime @default(now())
+
+  artifact      Artifact             @relation(fields: [artifactId], references: [id], onDelete: Cascade)
+  sourceMessage Message?             @relation("ArtifactVersionSourceMessage", fields: [sourceMessageId], references: [id], onDelete: SetNull)
+  createdBy     User                 @relation("ArtifactVersionCreatedByUser", fields: [createdById], references: [id], onDelete: Cascade)
+  deployments   ArtifactDeployment[]
+
+  @@unique([artifactId, version])
+  @@index([artifactId, createdAt])
+  @@index([sourceMessageId])
+  @@map("artifact_versions")
+}
+
+model ArtifactDeployment {
+  id           String   @id @default(uuid())
+  artifactId   String
+  versionId    String
+  threadId     String
+  actorId      String
+  status       String   @default("PENDING")
+  previewUrl   String?
+  publishedUrl String?
+  errorMessage String?
+  metadata     String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  artifact Artifact        @relation(fields: [artifactId], references: [id], onDelete: Cascade)
+  version  ArtifactVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  thread   Thread          @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  actor    User            @relation("ArtifactDeploymentActor", fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@index([artifactId, createdAt])
+  @@index([threadId, status, createdAt])
+  @@map("artifact_deployments")
 }
 
 model AgentInvocation {

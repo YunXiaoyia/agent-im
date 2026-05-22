@@ -51,6 +51,15 @@ export const threadApi = {
     api.post(`/threads/${id}/messages`, data),
 };
 
+export const artifactApi = {
+  get: (threadId: string, artifactId: string) => api.get(`/threads/${threadId}/artifacts/${artifactId}`),
+  createVersion: (
+    threadId: string,
+    artifactId: string,
+    data: { title?: string; content: string; contentType?: string; metadata?: Record<string, unknown> | null }
+  ) => api.post(`/threads/${threadId}/artifacts/${artifactId}/versions`, data),
+};
+
 export const agentApi = {
   list: () => api.get('/agents'),
   update: (

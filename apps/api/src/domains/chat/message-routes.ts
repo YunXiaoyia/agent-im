@@ -4,6 +4,8 @@ import { AgentInvocationOrigin } from '@agent-im/shared';
 import { cancelInvocation, getInvocation, sendUserMessage } from '../../services/agent-dispatcher';
 import { createAuditLog } from '../../services/audit-log';
 import { assertThreadMember } from '../../services/thread-access';
+import { buildMessageDto } from '../../services/chat-messages';
+import { listArtifactsForMessages } from '../../services/artifacts';
 
 export async function messageRoutes(app: FastifyInstance) {
   // Send message
@@ -136,25 +138,10 @@ export async function messageRoutes(app: FastifyInstance) {
 
     const hasMore = messages.length > take;
     const items = hasMore ? messages.slice(0, take) : messages;
+    const artifactMap = await listArtifactsForMessages(items.map((message) => message.id));
 
     return reply.send({
-      messages: items.map((m) => ({
-        id: m.id,
-        threadId: m.threadId,
-        senderId: m.senderId,
-        sender: {
-          id: m.sender.id,
-          username: m.sender.username,
-          nickname: m.sender.nickname,
-          type: m.sender.type,
-          status: m.sender.status,
-          createdAt: m.sender.createdAt.toISOString(),
-        },
-        type: m.type,
-        content: m.content,
-        mentions: m.mentions ? JSON.parse(m.mentions) : [],
-        createdAt: m.createdAt.toISOString(),
-      })),
+      messages: items.map((message) => buildMessageDto({ ...message, artifacts: artifactMap[message.id] || [] })),
       nextCursor: hasMore ? items[items.length - 1].id : null,
     });
   });
