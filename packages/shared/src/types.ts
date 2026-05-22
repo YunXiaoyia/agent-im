@@ -65,6 +65,7 @@ export enum CollaborationRunState {
   RUNNING = 'RUNNING',
   COMPLETED = 'COMPLETED',
   PARTIAL = 'PARTIAL',
+  CONFLICTED = 'CONFLICTED',
   TIMED_OUT = 'TIMED_OUT',
   FAILED = 'FAILED',
   CANCELED = 'CANCELED',
@@ -82,9 +83,26 @@ export enum CollaborationParticipantState {
   PENDING = 'PENDING',
   RUNNING = 'RUNNING',
   COMPLETED = 'COMPLETED',
+  SKIPPED = 'SKIPPED',
   FAILED = 'FAILED',
   TIMED_OUT = 'TIMED_OUT',
   CANCELED = 'CANCELED',
+}
+
+export enum CollaborationTaskPriority {
+  HIGH = 'HIGH',
+  NORMAL = 'NORMAL',
+  LOW = 'LOW',
+}
+
+export enum CollaborationConflictType {
+  ARTIFACT = 'ARTIFACT',
+  DECISION = 'DECISION',
+}
+
+export enum CollaborationConflictState {
+  OPEN = 'OPEN',
+  RESOLVED = 'RESOLVED',
 }
 
 export interface UserDTO {
@@ -318,6 +336,11 @@ export interface CollaborationParticipantDTO {
   id: string;
   collaborationId: string;
   targetUserId: string;
+  role: AgentRole | string | null;
+  taskTitle: string | null;
+  taskPrompt: string | null;
+  priority: CollaborationTaskPriority | string;
+  dependsOn: string[];
   state: CollaborationParticipantState;
   errorMessage: string | null;
   createdAt: string;
@@ -327,6 +350,27 @@ export interface CollaborationParticipantDTO {
   invocation: AgentInvocationDTO | null;
 }
 
+export interface CollaborationTaskMetadata {
+  targetAgentId: string;
+  role?: AgentRole | string | null;
+  taskTitle?: string;
+  taskPrompt?: string;
+  priority?: CollaborationTaskPriority;
+  dependsOn?: string[];
+}
+
+export interface CollaborationConflictDTO {
+  id: string;
+  collaborationId: string;
+  type: CollaborationConflictType;
+  subjectKey: string;
+  state: CollaborationConflictState;
+  participantIds: string[];
+  details: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
 export interface CollaborationRunDTO {
   id: string;
   threadId: string;
@@ -334,6 +378,8 @@ export interface CollaborationRunDTO {
   callbackToId: string;
   question: string;
   context: string | null;
+  plan: string | null;
+  dispatchStrategy: 'parallel';
   triggerType: CollaborationTriggerType;
   searchEvidenceRefs: string[];
   overrideReason: string | null;
@@ -347,4 +393,5 @@ export interface CollaborationRunDTO {
   finishedAt: string | null;
   canceledAt: string | null;
   participants: CollaborationParticipantDTO[];
+  conflicts: CollaborationConflictDTO[];
 }

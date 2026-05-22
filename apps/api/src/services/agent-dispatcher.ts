@@ -1,5 +1,12 @@
 import { createHash, randomUUID } from 'crypto';
-import { AgentInvocationOrigin, AgentInvocationState, type AgentInvocationDTO, type MessageDTO, type SkillDTO } from '@agent-im/shared';
+import {
+  AgentInvocationOrigin,
+  AgentInvocationState,
+  type AgentInvocationDTO,
+  type CollaborationTaskMetadata,
+  type MessageDTO,
+  type SkillDTO,
+} from '@agent-im/shared';
 import { prisma } from '../prisma';
 import { agentRegistry } from './agent-registry';
 import { createAuditLog } from './audit-log';
@@ -40,6 +47,8 @@ export interface DispatchResult {
     reason: 'not-agent' | 'not-thread-member' | 'service-not-registered';
   }>;
 }
+
+export type DispatchTaskMetadata = CollaborationTaskMetadata;
 
 export interface SendUserMessageInput {
   threadId: string;

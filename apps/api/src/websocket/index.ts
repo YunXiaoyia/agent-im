@@ -256,6 +256,7 @@ export async function registerSocketConnection(io: SocketServerEmitter, socket: 
         overrideReason: payload.overrideReason,
         idempotencyKey: payload.idempotencyKey,
         timeoutMs: payload.timeoutMs,
+        taskMetadata: payload.taskMetadata,
       });
 
       socket.emitToClient('collaboration:update', { collaboration: result.collaboration });

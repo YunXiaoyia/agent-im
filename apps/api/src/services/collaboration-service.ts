@@ -2,8 +2,12 @@ import { randomUUID } from 'crypto';
 import {
   AgentInvocationOrigin,
   AgentInvocationState,
+  AgentRole,
+  CollaborationConflictState,
+  CollaborationConflictType,
   CollaborationParticipantState,
   CollaborationRunState,
+  CollaborationTaskPriority,
   CollaborationTriggerType,
   type CollaborationRunDTO,
   type CollaborationTriggerType as CollaborationTriggerTypeType,
@@ -11,15 +15,23 @@ import {
 import { prisma } from '../prisma';
 import { createAuditLog } from './audit-log';
 import { createSystemMessage } from './chat-messages';
-import { createInvocationRecord, dispatchSingleInvocation, cancelInvocation, getInvocation } from './agent-dispatcher';
+import {
+  createInvocationRecord,
+  dispatchSingleInvocation,
+  cancelInvocation,
+  getInvocation,
+  type DispatchTaskMetadata,
+} from './agent-dispatcher';
 import { registerInvocationFinalizedHandler } from './invocation-observer';
 import { getSocketServer } from '../websocket';
 import {
   findCollaborationParticipantByInvocationId,
   findCollaborationRunById,
   findCollaborationRunByKey,
+  insertCollaborationConflict,
   insertCollaborationParticipant,
   insertCollaborationRun,
+  listCollaborationConflictsByRunId,
   listCollaborationParticipantsByRunId,
   listCollaborationRunsByThread,
   updateCollaborationParticipant,
@@ -32,6 +44,11 @@ type ParticipantWithUser = {
   collaborationId: string;
   targetUserId: string;
   invocationId: string | null;
+  role: string | null;
+  taskTitle: string | null;
+  taskPrompt: string | null;
+  priority: string;
+  dependsOn: string | null;
   state: string;
   errorMessage: string | null;
   createdAt: Date;
@@ -55,6 +72,8 @@ type CollaborationRow = {
   callbackToId: string;
   question: string;
   context: string | null;
+  plan: string | null;
+  dispatchStrategy: string;
   triggerType: string;
   searchEvidenceRefs: string | null;
   overrideReason: string | null;
@@ -68,6 +87,17 @@ type CollaborationRow = {
   finishedAt: Date | null;
   canceledAt: Date | null;
   participants: ParticipantWithUser[];
+  conflicts: Array<{
+    id: string;
+    collaborationId: string;
+    type: string;
+    subjectKey: string;
+    participantIds: string;
+    details: string | null;
+    state: string;
+    createdAt: Date;
+    resolvedAt: Date | null;
+  }>;
 };
 
 export interface CollaborationStartInput {
@@ -82,6 +112,7 @@ export interface CollaborationStartInput {
   overrideReason?: string;
   idempotencyKey?: string;
   timeoutMs?: number;
+  taskMetadata?: Record<string, DispatchTaskMetadata>;
 }
 
 export interface CollaborationStartResult {
@@ -90,6 +121,38 @@ export interface CollaborationStartResult {
 }
 
 const collaborationTimeouts = new Map<string, NodeJS.Timeout>();
+
+const TERMINAL_RUN_STATES = [
+  CollaborationRunState.CANCELED,
+  CollaborationRunState.TIMED_OUT,
+  CollaborationRunState.COMPLETED,
+  CollaborationRunState.FAILED,
+  CollaborationRunState.PARTIAL,
+  CollaborationRunState.CONFLICTED,
+];
+
+const TERMINAL_PARTICIPANT_STATES = [
+  CollaborationParticipantState.COMPLETED,
+  CollaborationParticipantState.FAILED,
+  CollaborationParticipantState.CANCELED,
+  CollaborationParticipantState.TIMED_OUT,
+  CollaborationParticipantState.SKIPPED,
+];
+
+type AgentRoleConfig = {
+  role: string | null;
+  username: string;
+  nickname: string | null;
+};
+
+type PlannedCollaborationTask = {
+  targetAgentId: string;
+  role: string | null;
+  taskTitle: string;
+  taskPrompt: string;
+  priority: CollaborationTaskPriority;
+  dependsOn: string[];
+};
 
 function createCollaborationError(message: string, statusCode = 400, code = 'BAD_REQUEST') {
   const error = new Error(message) as Error & { statusCode?: number; code?: string };
@@ -112,6 +175,137 @@ function requireEvidenceOverride(triggerType: CollaborationTriggerTypeType, sear
   ) {
     throw createCollaborationError('searchEvidenceRefs or overrideReason is required for this triggerType', 400, 'MISSING_EVIDENCE');
   }
+}
+
+function parseJsonArray(value: string | null | undefined): string[] {
+  if (!value) {
+    return [];
+  }
+
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((item) => typeof item === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function normalizePriority(value: DispatchTaskMetadata['priority'] | undefined, role: string | null): CollaborationTaskPriority {
+  if (value && Object.values(CollaborationTaskPriority).includes(value as CollaborationTaskPriority)) {
+    return value as CollaborationTaskPriority;
+  }
+  return priorityForRole(role);
+}
+
+function buildTaskMetadata(targetUserId: string, agent: AgentRoleConfig, question: string, explicit?: DispatchTaskMetadata): PlannedCollaborationTask {
+  const role = explicit?.role || agent.role || 'AGENT';
+  const priority = normalizePriority(explicit?.priority, role);
+  const taskTitle = explicit?.taskTitle || `${role} 子任务`;
+  const taskPrompt = explicit?.taskPrompt || buildRoleTaskPrompt(role, question);
+  return {
+    targetAgentId: targetUserId,
+    role,
+    taskTitle,
+    taskPrompt,
+    priority,
+    dependsOn: explicit?.dependsOn || [],
+  };
+}
+
+function validateTaskGraph(tasks: PlannedCollaborationTask[]): void {
+  const targetIds = new Set(tasks.map((task) => task.targetAgentId));
+
+  for (const task of tasks) {
+    const normalizedDependsOn = Array.from(new Set(task.dependsOn.filter(Boolean)));
+    if (normalizedDependsOn.includes(task.targetAgentId)) {
+      throw createCollaborationError(`Task ${task.targetAgentId} cannot depend on itself`);
+    }
+    for (const dependency of normalizedDependsOn) {
+      if (!targetIds.has(dependency)) {
+        throw createCollaborationError(`Task ${task.targetAgentId} depends on unknown target ${dependency}`);
+      }
+    }
+    task.dependsOn = normalizedDependsOn;
+  }
+
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  const byTarget = new Map(tasks.map((task) => [task.targetAgentId, task]));
+  const visit = (targetId: string) => {
+    if (visited.has(targetId)) {
+      return;
+    }
+    if (visiting.has(targetId)) {
+      throw createCollaborationError('Task dependency cycle is not allowed');
+    }
+    visiting.add(targetId);
+    for (const dependency of byTarget.get(targetId)?.dependsOn || []) {
+      visit(dependency);
+    }
+    visiting.delete(targetId);
+    visited.add(targetId);
+  };
+
+  for (const task of tasks) {
+    visit(task.targetAgentId);
+  }
+}
+
+function priorityForRole(role: string | null): CollaborationTaskPriority {
+  switch (role) {
+    case AgentRole.ARCHITECT:
+      return CollaborationTaskPriority.HIGH;
+    case AgentRole.DEV:
+    case AgentRole.QA:
+      return CollaborationTaskPriority.NORMAL;
+    case AgentRole.DESIGNER:
+      return CollaborationTaskPriority.LOW;
+    default:
+      return CollaborationTaskPriority.NORMAL;
+  }
+}
+
+function buildRoleTaskPrompt(role: string | null, question: string): string {
+  switch (role) {
+    case AgentRole.ARCHITECT:
+      return `围绕「${question}」输出架构拆解、关键依赖、数据/接口边界和高风险决策。`;
+    case AgentRole.DEV:
+      return `围绕「${question}」输出实现方案、文件级计划、关键状态流和需要 PM 协调的依赖。`;
+    case AgentRole.QA:
+      return `围绕「${question}」输出验收用例、自动化测试建议、失败路径和回归风险。`;
+    case AgentRole.DESIGNER:
+      return `围绕「${question}」输出界面结构、交互状态、视觉层级和可用性风险。`;
+    default:
+      return `围绕「${question}」按你的角色输出可执行结论、风险和下一步。`;
+  }
+}
+
+function buildPlan(question: string, tasks: PlannedCollaborationTask[]): string {
+  return [
+    '### PM 协同编排',
+    `- 需求：${question}`,
+    '- 调度策略：fan-out / fan-in 并行调度，按依赖、优先级、超时和取消状态追踪。',
+    '- 降级策略：单个子任务失败不会中断其他子任务，PM 汇总为部分成功并保留失败原因。',
+    '- 冲突策略：同一 artifact 或 decision 出现多个不一致结论时进入 CONFLICTED，由 PM 后续处理。',
+    '',
+    '#### 子任务',
+    ...tasks.map((task) => {
+      const dependsOn = task.dependsOn.length > 0 ? `，依赖：${task.dependsOn.join(', ')}` : '';
+      return `- ${task.taskTitle}（${task.role || 'AGENT'}，${task.priority}${dependsOn}）：${task.taskPrompt}`;
+    }),
+  ].join('\n');
+}
+
+function extractSignalMatches(text: string, pattern: RegExp): string[] {
+  const matches = new Set<string>();
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text)) !== null) {
+    const value = match[1]?.trim();
+    if (value) {
+      matches.add(value.toLowerCase());
+    }
+  }
+  return Array.from(matches);
 }
 
 function normalizeInvocation(invocation: any) {
@@ -150,6 +344,8 @@ function toDto(run: CollaborationRow): CollaborationRunDTO {
     callbackToId: run.callbackToId,
     question: run.question,
     context: run.context,
+    plan: run.plan,
+    dispatchStrategy: 'parallel',
     triggerType: run.triggerType as CollaborationTriggerType,
     searchEvidenceRefs: run.searchEvidenceRefs ? JSON.parse(run.searchEvidenceRefs) : [],
     overrideReason: run.overrideReason,
@@ -166,6 +362,11 @@ function toDto(run: CollaborationRow): CollaborationRunDTO {
       id: participant.id,
       collaborationId: participant.collaborationId,
       targetUserId: participant.targetUserId,
+      role: participant.role,
+      taskTitle: participant.taskTitle,
+      taskPrompt: participant.taskPrompt,
+      priority: participant.priority,
+      dependsOn: parseJsonArray(participant.dependsOn),
       state: participant.state as CollaborationParticipantState,
       errorMessage: participant.errorMessage,
       createdAt: participant.createdAt.toISOString(),
@@ -180,6 +381,17 @@ function toDto(run: CollaborationRow): CollaborationRunDTO {
         createdAt: participant.targetUser.createdAt.toISOString(),
       },
       invocation: participant.invocation,
+    })),
+    conflicts: run.conflicts.map((conflict) => ({
+      id: conflict.id,
+      collaborationId: conflict.collaborationId,
+      type: conflict.type as CollaborationConflictType,
+      subjectKey: conflict.subjectKey,
+      state: conflict.state as CollaborationConflictState,
+      participantIds: parseJsonArray(conflict.participantIds),
+      details: conflict.details,
+      createdAt: conflict.createdAt.toISOString(),
+      resolvedAt: conflict.resolvedAt?.toISOString() ?? null,
     })),
   };
 }
@@ -216,7 +428,8 @@ async function loadCollaboration(collaborationId: string): Promise<Collaboration
     });
   }
 
-  return { ...run, participants: participantsWithUsers };
+  const conflicts = await listCollaborationConflictsByRunId(collaborationId);
+  return { ...run, participants: participantsWithUsers, conflicts };
 }
 
 async function persistParticipantState(participantId: string, state: CollaborationParticipantState, errorMessage?: string | null) {
@@ -224,35 +437,146 @@ async function persistParticipantState(participantId: string, state: Collaborati
     state,
     errorMessage: errorMessage ?? null,
     startedAt: state === CollaborationParticipantState.RUNNING ? new Date() : undefined,
-    finishedAt:
-      state === CollaborationParticipantState.COMPLETED ||
-      state === CollaborationParticipantState.FAILED ||
-      state === CollaborationParticipantState.CANCELED ||
-      state === CollaborationParticipantState.TIMED_OUT
-        ? new Date()
-        : undefined,
+    finishedAt: TERMINAL_PARTICIPANT_STATES.includes(state) ? new Date() : undefined,
   });
 }
 
+async function startReadyParticipants(collaborationId: string): Promise<void> {
+  const run = await loadCollaboration(collaborationId);
+  if (!run || TERMINAL_RUN_STATES.includes(run.state as CollaborationRunState)) {
+    return;
+  }
+
+  const completedTargetIds = new Set(
+    run.participants
+      .filter((participant) => participant.state === CollaborationParticipantState.COMPLETED)
+      .map((participant) => participant.targetUserId)
+  );
+  const pending = run.participants.filter((participant) => participant.state === CollaborationParticipantState.PENDING);
+  pending.sort((left, right) => {
+    const priorityRank = {
+      [CollaborationTaskPriority.HIGH]: 0,
+      [CollaborationTaskPriority.NORMAL]: 1,
+      [CollaborationTaskPriority.LOW]: 2,
+    } as Record<string, number>;
+    return (priorityRank[left.priority] ?? 1) - (priorityRank[right.priority] ?? 1);
+  });
+
+  for (const participant of pending) {
+    const dependsOn = parseJsonArray(participant.dependsOn);
+    const ready = dependsOn.every((dependency) => completedTargetIds.has(dependency));
+    if (!ready || !participant.invocationId) {
+      continue;
+    }
+
+    await persistParticipantState(participant.id, CollaborationParticipantState.RUNNING);
+    void dispatchSingleInvocation(participant.invocationId);
+  }
+}
+
+async function markBlockedDependents(collaborationId: string): Promise<void> {
+  const run = await loadCollaboration(collaborationId);
+  if (!run || TERMINAL_RUN_STATES.includes(run.state as CollaborationRunState)) {
+    return;
+  }
+
+  const failedTargetIds = new Set(
+    run.participants
+      .filter((participant) =>
+        [
+          CollaborationParticipantState.FAILED,
+          CollaborationParticipantState.CANCELED,
+          CollaborationParticipantState.TIMED_OUT,
+          CollaborationParticipantState.SKIPPED,
+        ].includes(participant.state as CollaborationParticipantState)
+      )
+      .map((participant) => participant.targetUserId)
+  );
+
+  for (const participant of run.participants) {
+    if (participant.state !== CollaborationParticipantState.PENDING) {
+      continue;
+    }
+    const blockedBy = parseJsonArray(participant.dependsOn).find((dependency) => failedTargetIds.has(dependency));
+    if (blockedBy) {
+      await persistParticipantState(
+        participant.id,
+        CollaborationParticipantState.SKIPPED,
+        `Dependency ${blockedBy} did not complete`
+      );
+    }
+  }
+}
+
+async function detectConflicts(run: CollaborationRow): Promise<number> {
+  const completed = run.participants.filter(
+    (participant) => participant.state === CollaborationParticipantState.COMPLETED && participant.invocation?.placeholderMessageId
+  );
+  const subjectToParticipants = new Map<string, Set<string>>();
+
+  for (const participant of completed) {
+    const message = await prisma.message.findUnique({ where: { id: participant.invocation!.placeholderMessageId! } });
+    if (!message) {
+      continue;
+    }
+    const subjects = [
+      ...extractSignalMatches(message.content, /\[conflict:artifact:([^\]\n]+)\]/gi).map((subject) => `ARTIFACT:${subject}`),
+      ...extractSignalMatches(message.content, /\[conflict:decision:([^\]\n]+)\]/gi).map((subject) => `DECISION:${subject}`),
+    ];
+    for (const subject of subjects) {
+      if (!subjectToParticipants.has(subject)) {
+        subjectToParticipants.set(subject, new Set());
+      }
+      subjectToParticipants.get(subject)!.add(participant.id);
+    }
+  }
+
+  let createdCount = 0;
+  for (const [key, participantIds] of subjectToParticipants) {
+    if (participantIds.size < 2) {
+      continue;
+    }
+    const [type, subjectKey] = key.split(':', 2);
+    await insertCollaborationConflict({
+      id: randomUUID(),
+      collaborationId: run.id,
+      type,
+      subjectKey,
+      participantIds: JSON.stringify(Array.from(participantIds)),
+      details: `Multiple agents produced conflicting ${type.toLowerCase()} result for ${subjectKey}`,
+      state: CollaborationConflictState.OPEN,
+      createdAt: new Date(),
+      resolvedAt: null,
+    });
+    createdCount += 1;
+  }
+
+  return createdCount;
+}
+
 async function settleCollaboration(collaborationId: string): Promise<CollaborationRunDTO | null> {
+  await markBlockedDependents(collaborationId);
+  await startReadyParticipants(collaborationId);
+
   const run = await loadCollaboration(collaborationId);
   if (!run) {
     return null;
   }
 
-  if ([CollaborationRunState.CANCELED, CollaborationRunState.TIMED_OUT, CollaborationRunState.COMPLETED, CollaborationRunState.FAILED, CollaborationRunState.PARTIAL].includes(run.state as CollaborationRunState)) {
+  if (TERMINAL_RUN_STATES.includes(run.state as CollaborationRunState)) {
     return toDto(run);
   }
 
   const states = run.participants.map((participant) => participant.state);
-  const allTerminal = states.every((state) =>
-    [CollaborationParticipantState.COMPLETED, CollaborationParticipantState.FAILED, CollaborationParticipantState.CANCELED, CollaborationParticipantState.TIMED_OUT].includes(
-      state as CollaborationParticipantState
-    )
-  );
+  const allTerminal = states.every((state) => TERMINAL_PARTICIPANT_STATES.includes(state as CollaborationParticipantState));
   const hasSuccess = states.some((state) => state === CollaborationParticipantState.COMPLETED);
   const hasFailure = states.some((state) =>
-    [CollaborationParticipantState.FAILED, CollaborationParticipantState.CANCELED, CollaborationParticipantState.TIMED_OUT].includes(
+    [
+      CollaborationParticipantState.FAILED,
+      CollaborationParticipantState.CANCELED,
+      CollaborationParticipantState.TIMED_OUT,
+      CollaborationParticipantState.SKIPPED,
+    ].includes(
       state as CollaborationParticipantState
     )
   );
@@ -261,19 +585,32 @@ async function settleCollaboration(collaborationId: string): Promise<Collaborati
     return toDto(run);
   }
 
+  await detectConflicts(run);
+  const refreshed = await loadCollaboration(collaborationId);
+  if (!refreshed) {
+    return null;
+  }
+  const hasOpenConflict = refreshed.conflicts.some((conflict) => conflict.state === CollaborationConflictState.OPEN);
   const nextState =
-    hasSuccess && hasFailure
-      ? CollaborationRunState.PARTIAL
-      : hasSuccess
-        ? CollaborationRunState.COMPLETED
-        : hasFailure
-          ? CollaborationRunState.FAILED
-          : CollaborationRunState.FAILED;
+    hasOpenConflict
+      ? CollaborationRunState.CONFLICTED
+      : hasSuccess && hasFailure
+        ? CollaborationRunState.PARTIAL
+        : hasSuccess
+          ? CollaborationRunState.COMPLETED
+          : hasFailure
+            ? CollaborationRunState.FAILED
+            : CollaborationRunState.FAILED;
 
   await updateCollaborationRun(collaborationId, {
     state: nextState,
     finishedAt: new Date(),
-    errorMessage: nextState === CollaborationRunState.COMPLETED ? null : 'Collaboration finished with partial or failed participant results',
+    errorMessage:
+      nextState === CollaborationRunState.COMPLETED
+        ? null
+        : nextState === CollaborationRunState.CONFLICTED
+          ? 'Collaboration finished with open conflicts requiring PM resolution'
+          : 'Collaboration finished with partial or failed participant results',
   });
 
   const timeout = collaborationTimeouts.get(collaborationId);
@@ -290,7 +627,11 @@ async function settleCollaboration(collaborationId: string): Promise<Collaborati
   const summary = updated.participants
     .map((participant) => `${participant.targetUser.nickname || participant.targetUser.username}: ${participant.state}`)
     .join('; ');
-  await createSystemMessage(updated.threadId, `Collaboration ${nextState}: ${summary}`);
+  const conflictSummary =
+    updated.conflicts.length > 0
+      ? `; conflicts: ${updated.conflicts.map((conflict) => `${conflict.type}:${conflict.subjectKey}`).join(', ')}`
+      : '';
+  await createSystemMessage(updated.threadId, `Collaboration ${nextState}: ${summary}${conflictSummary}`);
 
   return toDto(updated);
 }
@@ -298,8 +639,12 @@ async function settleCollaboration(collaborationId: string): Promise<Collaborati
 async function cancelOutstandingInvocations(runId: string, canceledById: string) {
   const participants = await listCollaborationParticipantsByRunId(runId);
   for (const participant of participants) {
-    if (participant.invocationId && (participant.state === 'PENDING' || participant.state === 'RUNNING')) {
+    if (participant.invocationId && participant.state === CollaborationParticipantState.RUNNING) {
       await cancelInvocation(participant.invocationId, canceledById).catch(() => undefined);
+      continue;
+    }
+    if (participant.state === CollaborationParticipantState.PENDING) {
+      await persistParticipantState(participant.id, CollaborationParticipantState.CANCELED, 'Collaboration canceled');
     }
   }
 }
@@ -338,8 +683,8 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
   if (targets.length === 0) {
     throw createCollaborationError('targets is required');
   }
-  if (targets.length > 3) {
-    throw createCollaborationError('targets.length must be <= 3');
+  if (targets.length > 4) {
+    throw createCollaborationError('targets.length must be <= 4');
   }
 
   if (!input.question?.trim()) {
@@ -380,6 +725,31 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
     }
   }
 
+  const targetUsers = await prisma.user.findMany({
+    where: { id: { in: targets } },
+    include: { agentConfig: true },
+  });
+  const targetById = new Map(
+    targetUsers.map((user) => [
+      user.id,
+      {
+        role: user.agentConfig?.role ?? null,
+        username: user.username,
+        nickname: user.nickname,
+      },
+    ])
+  );
+  const tasks = targets.map((targetUserId) => {
+    const target = targetById.get(targetUserId);
+    if (!target) {
+      throw createCollaborationError(`Target ${targetUserId} is not an agent`, 404, 'TARGET_NOT_FOUND');
+    }
+    return buildTaskMetadata(targetUserId, target, input.question, input.taskMetadata?.[targetUserId]);
+  });
+  validateTaskGraph(tasks);
+  const plan = buildPlan(input.question, tasks);
+  const taskByTargetId = new Map(tasks.map((task) => [task.targetAgentId, task]));
+
   const idempotencyKey = input.idempotencyKey?.trim() || randomUUID();
   const existing = await findCollaborationRunByKey(input.threadId, input.initiatorId, idempotencyKey);
   if (existing) {
@@ -400,6 +770,8 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
     callbackToId: input.callbackTo,
     question: input.question,
     context: input.context || null,
+    plan,
+    dispatchStrategy: 'parallel',
     triggerType: input.triggerType,
     searchEvidenceRefs: searchEvidenceRefs.length > 0 ? JSON.stringify(searchEvidenceRefs) : null,
     overrideReason: input.overrideReason || null,
@@ -415,12 +787,18 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
   });
 
   for (const targetUserId of targets) {
+    const task = taskByTargetId.get(targetUserId)!;
     const participantId = randomUUID();
     await insertCollaborationParticipant({
       id: participantId,
       collaborationId: runId,
       targetUserId,
       invocationId: null,
+      role: task.role,
+      taskTitle: task.taskTitle,
+      taskPrompt: task.taskPrompt,
+      priority: task.priority,
+      dependsOn: task.dependsOn.length > 0 ? JSON.stringify(task.dependsOn) : null,
       state: CollaborationParticipantState.PENDING,
       errorMessage: null,
       createdAt: new Date(),
@@ -440,12 +818,10 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
 
     await updateCollaborationParticipant(participantId, {
       invocationId: invocation.invocation.id,
-      state: CollaborationParticipantState.RUNNING,
-      startedAt: new Date(),
     });
-
-    void dispatchSingleInvocation(invocation.invocation.id);
   }
+
+  await startReadyParticipants(runId);
 
   const updated = await loadCollaboration(runId);
   if (!updated) {
@@ -462,22 +838,40 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
         return;
       }
 
-      const participantStates = latest.participants.map((participant) => participant.state);
+      await detectConflicts(latest);
+      const latestWithConflicts = await loadCollaboration(runId);
+      if (!latestWithConflicts) {
+        return;
+      }
+      const participantStates = latestWithConflicts.participants.map((participant) => participant.state);
       const hasSuccess = participantStates.some((state) => state === CollaborationParticipantState.COMPLETED);
       const hasFailure = participantStates.some((state) =>
-        [CollaborationParticipantState.FAILED, CollaborationParticipantState.CANCELED].includes(state as CollaborationParticipantState)
+        [
+          CollaborationParticipantState.FAILED,
+          CollaborationParticipantState.CANCELED,
+          CollaborationParticipantState.TIMED_OUT,
+          CollaborationParticipantState.SKIPPED,
+        ].includes(state as CollaborationParticipantState)
       );
-      const nextState = hasSuccess
-        ? CollaborationRunState.PARTIAL
-        : hasFailure
-          ? CollaborationRunState.FAILED
-          : CollaborationRunState.TIMED_OUT;
+      const hasOpenConflict = latestWithConflicts.conflicts.some((conflict) => conflict.state === CollaborationConflictState.OPEN);
+      const nextState = hasOpenConflict
+        ? CollaborationRunState.CONFLICTED
+        : hasSuccess
+          ? CollaborationRunState.PARTIAL
+          : hasFailure
+            ? CollaborationRunState.FAILED
+            : CollaborationRunState.TIMED_OUT;
 
       await updateCollaborationRun(runId, {
         state: nextState,
         finishedAt: new Date(),
         canceledAt: new Date(),
-        errorMessage: nextState === CollaborationRunState.TIMED_OUT ? 'Collaboration timed out' : 'Collaboration finished with partial or failed participant results',
+        errorMessage:
+          nextState === CollaborationRunState.TIMED_OUT
+            ? 'Collaboration timed out'
+            : nextState === CollaborationRunState.CONFLICTED
+              ? 'Collaboration finished with open conflicts requiring PM resolution'
+              : 'Collaboration finished with partial or failed participant results',
       });
 
       const updatedLatest = await loadCollaboration(runId);
@@ -496,6 +890,9 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
     threadId: input.threadId,
     metadata: {
       targets,
+      plan,
+      dispatchStrategy: 'parallel',
+      tasks,
       triggerType: input.triggerType,
       searchEvidenceRefs,
       overrideReason: input.overrideReason || null,
@@ -516,7 +913,7 @@ export async function cancelCollaborationRun(collaborationId: string, canceledBy
     return null;
   }
 
-  if ([CollaborationRunState.COMPLETED, CollaborationRunState.FAILED, CollaborationRunState.CANCELED, CollaborationRunState.PARTIAL].includes(collaboration.state)) {
+  if (TERMINAL_RUN_STATES.includes(collaboration.state)) {
     return collaboration;
   }
 

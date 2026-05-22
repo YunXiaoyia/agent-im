@@ -7,6 +7,8 @@ export type CollaborationRunRow = {
   callbackToId: string;
   question: string;
   context: string | null;
+  plan: string | null;
+  dispatchStrategy: string;
   triggerType: string;
   searchEvidenceRefs: string | null;
   overrideReason: string | null;
@@ -26,11 +28,28 @@ export type CollaborationParticipantRow = {
   collaborationId: string;
   targetUserId: string;
   invocationId: string | null;
+  role: string | null;
+  taskTitle: string | null;
+  taskPrompt: string | null;
+  priority: string;
+  dependsOn: string | null;
   state: string;
   errorMessage: string | null;
   createdAt: Date;
   startedAt: Date | null;
   finishedAt: Date | null;
+};
+
+export type CollaborationConflictRow = {
+  id: string;
+  collaborationId: string;
+  type: string;
+  subjectKey: string;
+  participantIds: string;
+  details: string | null;
+  state: string;
+  createdAt: Date;
+  resolvedAt: Date | null;
 };
 
 export async function findCollaborationRunById(id: string): Promise<CollaborationRunRow | null> {
@@ -67,7 +86,7 @@ export async function listCollaborationRunsByThread(threadId: string): Promise<C
 export async function insertCollaborationRun(input: CollaborationRunRow): Promise<void> {
   await prisma.$executeRaw`
     INSERT INTO collaboration_runs (
-      id, threadId, initiatorId, callbackToId, question, context, triggerType,
+      id, threadId, initiatorId, callbackToId, question, context, plan, dispatchStrategy, triggerType,
       searchEvidenceRefs, overrideReason, idempotencyKey, timeoutMs, state, errorMessage,
       canceledById, createdAt, startedAt, finishedAt, canceledAt, updatedAt
     ) VALUES (
@@ -77,6 +96,8 @@ export async function insertCollaborationRun(input: CollaborationRunRow): Promis
       ${input.callbackToId},
       ${input.question},
       ${input.context},
+      ${input.plan},
+      ${input.dispatchStrategy},
       ${input.triggerType},
       ${input.searchEvidenceRefs},
       ${input.overrideReason},
@@ -99,7 +120,18 @@ export async function updateCollaborationRun(
   input: Partial<
     Pick<
       CollaborationRunRow,
-      'state' | 'errorMessage' | 'canceledById' | 'startedAt' | 'finishedAt' | 'canceledAt' | 'context' | 'searchEvidenceRefs' | 'overrideReason' | 'timeoutMs'
+      | 'state'
+      | 'errorMessage'
+      | 'canceledById'
+      | 'startedAt'
+      | 'finishedAt'
+      | 'canceledAt'
+      | 'context'
+      | 'plan'
+      | 'dispatchStrategy'
+      | 'searchEvidenceRefs'
+      | 'overrideReason'
+      | 'timeoutMs'
     >
   >
 ): Promise<void> {
@@ -113,6 +145,8 @@ export async function updateCollaborationRun(
       finishedAt = COALESCE(${input.finishedAt}, finishedAt),
       canceledAt = COALESCE(${input.canceledAt}, canceledAt),
       context = COALESCE(${input.context}, context),
+      plan = COALESCE(${input.plan}, plan),
+      dispatchStrategy = COALESCE(${input.dispatchStrategy}, dispatchStrategy),
       searchEvidenceRefs = COALESCE(${input.searchEvidenceRefs}, searchEvidenceRefs),
       overrideReason = COALESCE(${input.overrideReason}, overrideReason),
       timeoutMs = COALESCE(${input.timeoutMs}, timeoutMs),
@@ -153,12 +187,18 @@ export async function listCollaborationParticipantsByRunId(collaborationId: stri
 export async function insertCollaborationParticipant(input: CollaborationParticipantRow): Promise<void> {
   await prisma.$executeRaw`
     INSERT INTO collaboration_participants (
-      id, collaborationId, targetUserId, invocationId, state, errorMessage, createdAt, startedAt, finishedAt
+      id, collaborationId, targetUserId, invocationId, role, taskTitle, taskPrompt, priority, dependsOn,
+      state, errorMessage, createdAt, startedAt, finishedAt
     ) VALUES (
       ${input.id},
       ${input.collaborationId},
       ${input.targetUserId},
       ${input.invocationId},
+      ${input.role},
+      ${input.taskTitle},
+      ${input.taskPrompt},
+      ${input.priority},
+      ${input.dependsOn},
       ${input.state},
       ${input.errorMessage},
       ${input.createdAt},
@@ -170,16 +210,53 @@ export async function insertCollaborationParticipant(input: CollaborationPartici
 
 export async function updateCollaborationParticipant(
   id: string,
-  input: Partial<Pick<CollaborationParticipantRow, 'invocationId' | 'state' | 'errorMessage' | 'startedAt' | 'finishedAt'>>
+  input: Partial<
+    Pick<
+      CollaborationParticipantRow,
+      'invocationId' | 'role' | 'taskTitle' | 'taskPrompt' | 'priority' | 'dependsOn' | 'state' | 'errorMessage' | 'startedAt' | 'finishedAt'
+    >
+  >
 ): Promise<void> {
   await prisma.$executeRaw`
     UPDATE collaboration_participants
     SET
       invocationId = COALESCE(${input.invocationId}, invocationId),
+      role = COALESCE(${input.role}, role),
+      taskTitle = COALESCE(${input.taskTitle}, taskTitle),
+      taskPrompt = COALESCE(${input.taskPrompt}, taskPrompt),
+      priority = COALESCE(${input.priority}, priority),
+      dependsOn = COALESCE(${input.dependsOn}, dependsOn),
       state = COALESCE(${input.state}, state),
       errorMessage = COALESCE(${input.errorMessage}, errorMessage),
       startedAt = COALESCE(${input.startedAt}, startedAt),
       finishedAt = COALESCE(${input.finishedAt}, finishedAt)
     WHERE id = ${id}
+  `;
+}
+
+export async function listCollaborationConflictsByRunId(collaborationId: string): Promise<CollaborationConflictRow[]> {
+  return prisma.$queryRaw<CollaborationConflictRow[]>`
+    SELECT *
+    FROM collaboration_conflicts
+    WHERE collaborationId = ${collaborationId}
+    ORDER BY createdAt ASC
+  `;
+}
+
+export async function insertCollaborationConflict(input: CollaborationConflictRow): Promise<void> {
+  await prisma.$executeRaw`
+    INSERT OR IGNORE INTO collaboration_conflicts (
+      id, collaborationId, type, subjectKey, participantIds, details, state, createdAt, resolvedAt
+    ) VALUES (
+      ${input.id},
+      ${input.collaborationId},
+      ${input.type},
+      ${input.subjectKey},
+      ${input.participantIds},
+      ${input.details},
+      ${input.state},
+      ${input.createdAt},
+      ${input.resolvedAt}
+    )
   `;
 }

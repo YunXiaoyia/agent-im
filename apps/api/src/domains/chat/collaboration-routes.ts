@@ -1,5 +1,6 @@
 import { FastifyInstance } from 'fastify';
-import { AgentInvocationOrigin, CollaborationTriggerType } from '@agent-im/shared';
+import { AgentInvocationOrigin, CollaborationTaskPriority, CollaborationTriggerType } from '@agent-im/shared';
+import type { DispatchTaskMetadata } from '../../services/agent-dispatcher';
 import { assertThreadMember } from '../../services/thread-access';
 import {
   cancelCollaborationRun,
@@ -16,6 +17,36 @@ function parseTriggerType(value: unknown): CollaborationTriggerType {
     throw new Error('Invalid triggerType');
   }
   return value as CollaborationTriggerType;
+}
+
+function parseTaskMetadata(value: unknown): Record<string, DispatchTaskMetadata> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+
+  const parsed: Record<string, DispatchTaskMetadata> = {};
+  for (const [targetAgentId, rawMetadata] of Object.entries(value as Record<string, unknown>)) {
+    if (!rawMetadata || typeof rawMetadata !== 'object' || Array.isArray(rawMetadata)) {
+      continue;
+    }
+
+    const metadata = rawMetadata as Record<string, unknown>;
+    const priority = metadata.priority;
+    if (priority !== undefined && !Object.values(CollaborationTaskPriority).includes(priority as CollaborationTaskPriority)) {
+      throw new Error(`Invalid priority for ${targetAgentId}`);
+    }
+
+    parsed[targetAgentId] = {
+      targetAgentId,
+      role: typeof metadata.role === 'string' ? metadata.role : undefined,
+      taskTitle: typeof metadata.taskTitle === 'string' ? metadata.taskTitle : undefined,
+      taskPrompt: typeof metadata.taskPrompt === 'string' ? metadata.taskPrompt : undefined,
+      priority: priority as DispatchTaskMetadata['priority'],
+      dependsOn: Array.isArray(metadata.dependsOn) ? metadata.dependsOn.filter((item): item is string => typeof item === 'string') : [],
+    };
+  }
+
+  return Object.keys(parsed).length > 0 ? parsed : undefined;
 }
 
 export async function threadCollaborationRoutes(app: FastifyInstance) {
@@ -42,6 +73,7 @@ export async function threadCollaborationRoutes(app: FastifyInstance) {
         overrideReason: body.overrideReason,
         idempotencyKey: body.idempotencyKey,
         timeoutMs: typeof body.timeoutMs === 'number' ? body.timeoutMs : undefined,
+        taskMetadata: parseTaskMetadata(body.taskMetadata),
       });
 
       return reply.status(result.created ? 201 : 200).send({ collaboration: result.collaboration });

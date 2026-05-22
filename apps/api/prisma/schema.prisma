@@ -223,6 +223,8 @@ model CollaborationRun {
   callbackToId       String
   question           String
   context            String?
+  plan               String?
+  dispatchStrategy   String   @default("parallel")
   triggerType        String
   searchEvidenceRefs String?
   overrideReason     String?
@@ -243,6 +245,7 @@ model CollaborationRun {
   canceledBy    User?                    @relation("CollaborationRunCanceledBy", fields: [canceledById], references: [id], onDelete: SetNull)
   participants CollaborationParticipant[]
   invocations   AgentInvocation[]        @relation("CollaborationRunInvocation")
+  conflicts     CollaborationConflict[]
 
   @@unique([threadId, initiatorId, idempotencyKey])
   @@index([threadId, state, createdAt])
@@ -255,6 +258,11 @@ model CollaborationParticipant {
   collaborationId String
   targetUserId    String
   invocationId    String?  @unique
+  role            String?
+  taskTitle       String?
+  taskPrompt      String?
+  priority        String   @default("NORMAL")
+  dependsOn       String?
   state           String   @default("PENDING")
   errorMessage    String?
   createdAt       DateTime @default(now())
@@ -268,6 +276,24 @@ model CollaborationParticipant {
   @@unique([collaborationId, targetUserId])
   @@index([collaborationId, state, createdAt])
   @@map("collaboration_participants")
+}
+
+model CollaborationConflict {
+  id              String   @id @default(uuid())
+  collaborationId String
+  type            String
+  subjectKey      String
+  participantIds  String
+  details         String?
+  state           String   @default("OPEN")
+  createdAt       DateTime @default(now())
+  resolvedAt      DateTime?
+
+  collaboration CollaborationRun @relation(fields: [collaborationId], references: [id], onDelete: Cascade)
+
+  @@unique([collaborationId, type, subjectKey])
+  @@index([collaborationId, state, createdAt])
+  @@map("collaboration_conflicts")
 }
 
 model Skill {

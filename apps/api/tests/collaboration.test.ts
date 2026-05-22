@@ -125,16 +125,22 @@ describe('TT-13 Collaboration orchestration', () => {
     }
   });
 
-  it('should create collaboration, fan out invocations, and emit collaboration:update', async () => {
-    const agents = await prisma.user.findMany({ where: { type: 'AGENT' }, orderBy: { createdAt: 'asc' } });
-    const targets = agents.slice(0, 2);
-    expect(targets.length).toBe(2);
+  it('should create collaboration, split PM tasks across four roles, fan out invocations, and emit collaboration:update', async () => {
+    const agents = await prisma.user.findMany({
+      where: { type: 'AGENT' },
+      include: { agentConfig: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const targets = ['ARCHITECT', 'DEV', 'QA', 'DESIGNER']
+      .map((role) => agents.find((agent) => agent.agentConfig?.role === role))
+      .filter(Boolean);
+    expect(targets.length).toBe(4);
 
     for (const [index, agent] of targets.entries()) {
       agentRegistry.register(agent.id, new ControlledAgentService({ text: `result-${index + 1}`, delayMs: 30 }));
     }
 
-    const threadId = await createThreadWithMembers([targets[0].id, targets[1].id]);
+    const threadId = await createThreadWithMembers(targets.map((agent) => agent.id));
     const socket = await createSocket(aliceToken);
     await socket.emitClientEvent('thread:join', { threadId });
 
@@ -155,7 +161,16 @@ describe('TT-13 Collaboration orchestration', () => {
     });
     expect(res.statusCode).toBe(201);
     const { collaboration } = JSON.parse(res.payload);
-    expect(collaboration.participants).toHaveLength(2);
+    expect(collaboration.participants).toHaveLength(4);
+    expect(collaboration.dispatchStrategy).toBe('parallel');
+    expect(collaboration.plan).toContain('PM 协同编排');
+    expect(collaboration.plan).toContain('fan-out / fan-in');
+    expect(collaboration.participants.map((participant: any) => participant.role)).toEqual(
+      expect.arrayContaining(['ARCHITECT', 'DEV', 'QA', 'DESIGNER'])
+    );
+    expect(collaboration.participants.map((participant: any) => participant.taskPrompt).every(Boolean)).toBe(true);
+    expect(collaboration.participants.find((participant: any) => participant.role === 'ARCHITECT')?.priority).toBe('HIGH');
+    expect(collaboration.participants.find((participant: any) => participant.role === 'DESIGNER')?.priority).toBe('LOW');
 
     await waitForCondition(async () => {
       const latest = await server.inject({
@@ -176,6 +191,8 @@ describe('TT-13 Collaboration orchestration', () => {
     const finalBody = JSON.parse(finalRes.payload);
     expect(finalBody.collaboration.state).toBe('COMPLETED');
     expect(finalBody.collaboration.participants.every((participant: any) => participant.invocation?.state === 'COMPLETED')).toBe(true);
+    const startedTimes = finalBody.collaboration.participants.map((participant: any) => new Date(participant.startedAt).getTime());
+    expect(Math.max(...startedTimes) - Math.min(...startedTimes)).toBeLessThan(200);
 
     const summaryMessage = await prisma.message.findFirst({
       where: { threadId, type: 'SYSTEM', content: { contains: 'Collaboration COMPLETED' } },
@@ -227,16 +244,16 @@ describe('TT-13 Collaboration orchestration', () => {
     expect(Number(runCount[0].count)).toBe(1);
   });
 
-  it('should reject more than three targets and targets outside the thread', async () => {
+  it('should reject more than four targets and targets outside the thread', async () => {
     const agents = await prisma.user.findMany({ where: { type: 'AGENT' }, orderBy: { createdAt: 'asc' } });
-    const threadId = await createThreadWithMembers([agents[0].id, agents[1].id, agents[2].id]);
+    const threadId = await createThreadWithMembers([agents[0].id, agents[1].id, agents[2].id, agents[3].id]);
 
     const tooMany = await server.inject({
       method: 'POST',
       url: `/api/threads/${threadId}/collaborations`,
       headers: { authorization: `Bearer ${aliceToken}` },
       payload: {
-        targets: agents.slice(0, 4).map((agent) => agent.id),
+        targets: agents.slice(0, 5).map((agent) => agent.id),
         question: 'Too many',
         callbackTo: aliceId,
         triggerType: 'manual',
@@ -300,6 +317,165 @@ describe('TT-13 Collaboration orchestration', () => {
     const body = JSON.parse(latest.payload);
     expect(body.collaboration.participants.some((participant: any) => participant.state === 'COMPLETED')).toBe(true);
     expect(body.collaboration.participants.some((participant: any) => participant.state !== 'COMPLETED')).toBe(true);
+  });
+
+  it('should honor task dependencies and skip blocked dependents when a prerequisite fails', async () => {
+    const agents = await prisma.user.findMany({
+      where: { type: 'AGENT' },
+      include: { agentConfig: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const architectAgent = agents.find((agent) => agent.agentConfig?.role === 'ARCHITECT');
+    const devAgent = agents.find((agent) => agent.agentConfig?.role === 'DEV');
+    const qaAgent = agents.find((agent) => agent.agentConfig?.role === 'QA');
+    if (!architectAgent || !devAgent || !qaAgent) throw new Error('ARCHITECT, DEV or QA agent not found');
+
+    agentRegistry.register(architectAgent.id, new ControlledAgentService({ text: 'architecture ok', delayMs: 20 }));
+    agentRegistry.register(devAgent.id, new ControlledAgentService({ fail: true, delayMs: 20 }));
+    agentRegistry.register(qaAgent.id, new ControlledAgentService({ text: 'qa should wait', delayMs: 20 }));
+
+    const threadId = await createThreadWithMembers([architectAgent.id, devAgent.id, qaAgent.id]);
+    const res = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/collaborations`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: {
+        targets: [architectAgent.id, devAgent.id, qaAgent.id],
+        question: 'Implement dependency-sensitive plan',
+        callbackTo: aliceId,
+        triggerType: 'manual',
+        taskMetadata: {
+          [architectAgent.id]: {
+            taskTitle: 'Architecture first',
+            priority: 'HIGH',
+          },
+          [devAgent.id]: {
+            taskTitle: 'Build after architecture',
+            priority: 'NORMAL',
+            dependsOn: [architectAgent.id],
+          },
+          [qaAgent.id]: {
+            taskTitle: 'Validate after build',
+            priority: 'LOW',
+            dependsOn: [devAgent.id],
+          },
+        },
+      },
+    });
+
+    expect(res.statusCode).toBe(201);
+    const { collaboration } = JSON.parse(res.payload);
+    const initialDev = collaboration.participants.find((participant: any) => participant.targetUserId === devAgent.id);
+    const initialQa = collaboration.participants.find((participant: any) => participant.targetUserId === qaAgent.id);
+    expect(initialDev.dependsOn).toEqual([architectAgent.id]);
+    expect(initialQa.dependsOn).toEqual([devAgent.id]);
+    expect(initialDev.state).toBe('PENDING');
+    expect(initialQa.state).toBe('PENDING');
+
+    await waitForCondition(async () => {
+      const latest = await server.inject({
+        method: 'GET',
+        url: `/api/collaborations/${collaboration.id}`,
+        headers: { authorization: `Bearer ${aliceToken}` },
+      });
+      const body = JSON.parse(latest.payload);
+      return body.collaboration.state === 'PARTIAL';
+    }, 10000);
+
+    const latest = await server.inject({
+      method: 'GET',
+      url: `/api/collaborations/${collaboration.id}`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+    });
+    const body = JSON.parse(latest.payload);
+    const architect = body.collaboration.participants.find((participant: any) => participant.targetUserId === architectAgent.id);
+    const dev = body.collaboration.participants.find((participant: any) => participant.targetUserId === devAgent.id);
+    const qa = body.collaboration.participants.find((participant: any) => participant.targetUserId === qaAgent.id);
+    expect(architect.state).toBe('COMPLETED');
+    expect(dev.state).toBe('FAILED');
+    expect(qa.state).toBe('SKIPPED');
+    expect(qa.errorMessage).toContain(devAgent.id);
+    expect(body.collaboration.errorMessage).toContain('partial or failed');
+  });
+
+  it('should reject invalid task dependency graphs before dispatching', async () => {
+    const agents = await prisma.user.findMany({ where: { type: 'AGENT' }, orderBy: { createdAt: 'asc' } });
+    const first = agents[0];
+    const second = agents[1];
+    const threadId = await createThreadWithMembers([first.id, second.id]);
+
+    const res = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/collaborations`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: {
+        targets: [first.id, second.id],
+        question: 'Invalid dependency',
+        callbackTo: aliceId,
+        triggerType: 'manual',
+        taskMetadata: {
+          [first.id]: { dependsOn: [second.id] },
+          [second.id]: { dependsOn: [first.id] },
+        },
+      },
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(JSON.parse(res.payload).error).toContain('cycle');
+  });
+
+  it('should mark collaboration as conflicted when multiple agents report the same artifact or decision conflict', async () => {
+    const agents = await prisma.user.findMany({ where: { type: 'AGENT' }, orderBy: { createdAt: 'asc' } });
+    const first = agents[0];
+    const second = agents[1];
+    agentRegistry.register(first.id, new ControlledAgentService({ text: 'Option A [conflict:artifact:landing-page]', delayMs: 20 }));
+    agentRegistry.register(second.id, new ControlledAgentService({ text: 'Option B [conflict:artifact:landing-page]', delayMs: 20 }));
+
+    const threadId = await createThreadWithMembers([first.id, second.id]);
+    const res = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/collaborations`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: {
+        targets: [first.id, second.id],
+        question: 'Resolve landing page direction',
+        callbackTo: aliceId,
+        triggerType: 'manual',
+      },
+    });
+
+    expect(res.statusCode).toBe(201);
+    const { collaboration } = JSON.parse(res.payload);
+
+    await waitForCondition(async () => {
+      const latest = await server.inject({
+        method: 'GET',
+        url: `/api/collaborations/${collaboration.id}`,
+        headers: { authorization: `Bearer ${aliceToken}` },
+      });
+      const body = JSON.parse(latest.payload);
+      return body.collaboration.state === 'CONFLICTED';
+    }, 10000);
+
+    const latest = await server.inject({
+      method: 'GET',
+      url: `/api/collaborations/${collaboration.id}`,
+      headers: { authorization: `Bearer ${aliceToken}` },
+    });
+    const body = JSON.parse(latest.payload);
+    expect(body.collaboration.conflicts).toHaveLength(1);
+    expect(body.collaboration.conflicts[0]).toMatchObject({
+      type: 'ARTIFACT',
+      subjectKey: 'landing-page',
+      state: 'OPEN',
+    });
+    expect(body.collaboration.conflicts[0].participantIds).toHaveLength(2);
+
+    const summaryMessage = await prisma.message.findFirst({
+      where: { threadId, type: 'SYSTEM', content: { contains: 'Collaboration CONFLICTED' } },
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(summaryMessage?.content).toContain('ARTIFACT:landing-page');
   });
 
   it('should allow cancellation and preserve finished participant results', async () => {
