@@ -80,6 +80,9 @@ function joinUrl(baseUrl: string, path: string): string {
 }
 
 function resolveApiKey(provider: string, parameters: Record<string, unknown> | null, defaults: ProviderDefaults): string | undefined {
+  const explicitApiKey = asString(parameters?.apiKey);
+  if (explicitApiKey) return explicitApiKey;
+
   const providerKey = providerEnvKey(provider);
   const explicitEnv = asString(parameters?.apiKeyEnv);
   const candidates = [
@@ -93,8 +96,6 @@ function resolveApiKey(provider: string, parameters: Record<string, unknown> | n
     const value = process.env[name];
     if (value) return value;
   }
-
-  return asString(parameters?.apiKey);
 }
 
 function resolveBaseUrl(provider: string, parameters: Record<string, unknown> | null, defaults: ProviderDefaults): string | undefined {

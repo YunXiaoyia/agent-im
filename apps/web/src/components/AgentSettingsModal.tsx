@@ -46,6 +46,17 @@ const providerDefaults: Record<string, { model: string; baseUrl?: string; apiKey
   ollama: { model: 'qwen2.5-coder', baseUrl: 'http://127.0.0.1:11434/v1' },
 };
 
+const defaultBaseUrls = new Set(
+  Object.values(providerDefaults)
+    .map((defaults) => defaults.baseUrl)
+    .filter(Boolean)
+);
+const defaultApiKeyEnvs = new Set(
+  Object.values(providerDefaults)
+    .map((defaults) => defaults.apiKeyEnv)
+    .filter(Boolean)
+);
+
 function getStringParam(agent: Agent | null, key: string): string {
   const value = agent?.config?.parameters?.[key];
   return typeof value === 'string' && value !== '***' ? value : '';
@@ -230,10 +241,10 @@ export default function AgentSettingsModal({ onClose }: AgentSettingsModalProps)
                 if (defaults && (model === 'mock' || !model.trim())) {
                   setModel(defaults.model);
                 }
-                if (defaults?.baseUrl && !baseUrl.trim()) {
+                if (defaults?.baseUrl && (!baseUrl.trim() || defaultBaseUrls.has(baseUrl.trim()))) {
                   setBaseUrl(defaults.baseUrl);
                 }
-                if (defaults?.apiKeyEnv && !apiKeyEnv.trim()) {
+                if (defaults?.apiKeyEnv && (!apiKeyEnv.trim() || defaultApiKeyEnvs.has(apiKeyEnv.trim()))) {
                   setApiKeyEnv(defaults.apiKeyEnv);
                 }
               }}

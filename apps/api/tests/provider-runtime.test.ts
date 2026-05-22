@@ -128,26 +128,16 @@ describe('TT-12 Provider runtime selection, fallback, and health', () => {
     agentRuntimeRegistry.unregisterAdapter('probe');
     agentRuntimeRegistry.resetMetrics();
     delete process.env.AGENT_PROVIDER_ALLOW_MOCK_FALLBACK;
-    const providerAgentIds = agentRegistry.list().filter((agentId) => {
-        const runtime = agentRegistry.getRuntime(agentId);
-        return (
-          runtime?.provider === 'probe' ||
-          runtime?.provider === 'unregistered-provider' ||
-          runtime?.provider === 'openai-compatible'
-        );
-    });
-    providerAgentIds.forEach((agentId) => agentRegistry.unregister(agentId));
-
+    delete process.env.KIMI_API_KEY;
     const rows = await prisma.user.findMany({
       where: {
         type: 'AGENT',
-        agentConfig: {
-          provider: { in: ['probe', 'unregistered-provider', 'openai-compatible'] },
-        },
+        username: { startsWith: 'provider_' },
       },
       select: { id: true },
     });
     const ids = rows.map((row) => row.id);
+    ids.forEach((agentId) => agentRegistry.unregister(agentId));
     if (ids.length > 0) {
       await prisma.agentSkill.deleteMany({ where: { agentId: { in: ids } } });
       await prisma.agentConfig.deleteMany({ where: { userId: { in: ids } } });
@@ -322,6 +312,80 @@ describe('TT-12 Provider runtime selection, fallback, and health', () => {
     );
     expect(requestBody.model).toBe('unit-model');
     expect(requestBody.stream).toBe(false);
+  });
+
+  it('uses an explicitly saved API key before provider environment variables', async () => {
+    let requestedUrl = '';
+    let requestBody: any = null;
+    process.env.KIMI_API_KEY = 'env-kimi-key';
+
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      requestedUrl = String(input);
+      requestBody = JSON.parse(String(init?.body));
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: `kimi-provider:${requestBody.model}` } }],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    });
+
+    const createRes = await server.inject({
+      method: 'POST',
+      url: '/api/agents',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        username: `provider_kimi_${Date.now()}`,
+        role: 'PM',
+        provider: 'kimi',
+        model: 'kimi-for-coding',
+        parameters: {
+          apiKey: 'saved-kimi-key',
+          stream: false,
+        },
+      },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const { agent } = JSON.parse(createRes.payload);
+
+    const threadRes = await server.inject({
+      method: 'POST',
+      url: '/api/threads',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { type: 'GROUP', name: `kimi-${Date.now()}`, memberIds: [agent.id] },
+    });
+    expect(threadRes.statusCode).toBe(201);
+    const threadId = JSON.parse(threadRes.payload).thread.id as string;
+
+    const sendRes = await server.inject({
+      method: 'POST',
+      url: `/api/threads/${threadId}/messages`,
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        content: `please work @${agent.username}`,
+        mentions: [agent.id],
+        clientRequestId: `kimi-${Date.now()}`,
+      },
+    });
+    expect(sendRes.statusCode).toBe(201);
+    const { invocationIds } = JSON.parse(sendRes.payload);
+
+    await waitForCondition(async () => {
+      const rows = await prisma.$queryRaw<Array<{ state: string }>>`
+        SELECT state FROM agent_invocations WHERE id = ${invocationIds[0]}
+      `;
+      return rows[0]?.state === 'COMPLETED';
+    });
+
+    expect(requestedUrl).toBe('https://api.kimi.com/coding/v1/chat/completions');
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.kimi.com/coding/v1/chat/completions',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ authorization: 'Bearer saved-kimi-key' }),
+      })
+    );
+    expect(requestBody.model).toBe('kimi-for-coding');
   });
 
   it('supports providers with a full chat completions URL', async () => {
