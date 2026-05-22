@@ -78,6 +78,10 @@ function isByteString(value: string): boolean {
   return [...value].every((char) => (char.codePointAt(0) || 0) <= 255);
 }
 
+function looksLikeUrl(value: string): boolean {
+  return /^https?:\/\//i.test(value.trim());
+}
+
 export default function AgentSettingsModal({ onClose }: AgentSettingsModalProps) {
   const agents = useChatStore((state) => state.agents);
   const setAgents = useChatStore((state) => state.setAgents);
@@ -162,6 +166,10 @@ export default function AgentSettingsModal({ onClose }: AgentSettingsModalProps)
     try {
       if (apiKey.trim() && !isByteString(apiKey.trim())) {
         setError('API Key 只能填写密钥本身，不能包含中文或整段说明文字');
+        return;
+      }
+      if (!isMock && looksLikeUrl(model)) {
+        setError('模型字段只能填写模型名，例如 deepseek-v4-flash；Base URL 请填到 Base URL 字段');
         return;
       }
       const parameters = buildParameters();

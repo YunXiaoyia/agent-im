@@ -58,6 +58,10 @@ function isByteString(value: string): boolean {
   return [...value].every((char) => (char.codePointAt(0) || 0) <= 255);
 }
 
+function looksLikeUrl(value: string): boolean {
+  return /^https?:\/\//i.test(value.trim());
+}
+
 function asNumber(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string' && value.trim()) {
@@ -135,6 +139,10 @@ function resolveRequestPath(provider: string, parameters: Record<string, unknown
 
 function resolveConfig(config: AgentRuntimeAdapterConfig, defaults: ProviderDefaults): ResolvedConfig {
   const parameters = config.parameters || null;
+  if (looksLikeUrl(config.model)) {
+    throw new Error(`Provider ${config.provider} model must be a model name, not a URL`);
+  }
+
   const baseUrl = resolveBaseUrl(config.provider, parameters, defaults);
   if (!baseUrl) {
     throw new Error(`Provider ${config.provider} baseUrl is not configured`);
