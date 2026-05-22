@@ -27,6 +27,11 @@ model User {
   callbackCollaborations CollaborationRun[] @relation("CollaborationRunCallback")
   canceledCollaborations CollaborationRun[] @relation("CollaborationRunCanceledBy")
   collaborationParticipants CollaborationParticipant[]
+  workspacePermissions RunWorkspacePermission[] @relation("RunWorkspacePermissionAgent")
+  grantedWorkspacePermissions RunWorkspacePermission[] @relation("RunWorkspacePermissionGrantedBy")
+  workspaceFileEvents RunWorkspaceFileEvent[] @relation("RunWorkspaceFileEventActor")
+  workspaceFileEventsAsAgent RunWorkspaceFileEvent[] @relation("RunWorkspaceFileEventAgent")
+  workspaceExecutions RunWorkspaceExecution[] @relation("RunWorkspaceExecutionAgent")
   ownedInvocations     AgentInvocation[] @relation("AgentInvocationAgentUser")
   triggeredInvocations AgentInvocation[] @relation("AgentInvocationTriggerUser")
   canceledInvocations  AgentInvocation[] @relation("AgentInvocationCanceledByUser")
@@ -67,6 +72,7 @@ model Thread {
   workroomCollaborations CollaborationRun[] @relation("CollaborationRunWorkroomThread")
   artifacts   Artifact[]
   artifactDeployments ArtifactDeployment[]
+  runWorkspaces RunWorkspace[]
 
   @@map("threads")
 }
@@ -101,6 +107,7 @@ model Message {
   errorInvocations  AgentInvocation[]  @relation("ErrorMessageInvocation")
   artifacts          Artifact[]         @relation("MessageArtifacts")
   artifactVersions   ArtifactVersion[]  @relation("ArtifactVersionSourceMessage")
+  workspaceFileEvents RunWorkspaceFileEvent[]
 
   @@unique([threadId, senderId, requestKey])
   @@map("messages")
@@ -121,6 +128,7 @@ model Artifact {
   createdBy   User              @relation("ArtifactCreatedByUser", fields: [createdById], references: [id], onDelete: Cascade)
   versions    ArtifactVersion[]
   deployments ArtifactDeployment[]
+  workspaceFileEvents RunWorkspaceFileEvent[]
 
   @@unique([messageId, kind, title])
   @@index([threadId, createdAt])
@@ -144,6 +152,7 @@ model ArtifactVersion {
   sourceMessage Message?             @relation("ArtifactVersionSourceMessage", fields: [sourceMessageId], references: [id], onDelete: SetNull)
   createdBy     User                 @relation("ArtifactVersionCreatedByUser", fields: [createdById], references: [id], onDelete: Cascade)
   deployments   ArtifactDeployment[]
+  workspaceFileEvents RunWorkspaceFileEvent[]
 
   @@unique([artifactId, version])
   @@index([artifactId, createdAt])
@@ -210,6 +219,8 @@ model AgentInvocation {
   parentInvocation   AgentInvocation?  @relation("AgentInvocationHierarchy", fields: [parentInvocationId], references: [id], onDelete: SetNull)
   childInvocations   AgentInvocation[] @relation("AgentInvocationHierarchy")
   collaborationParticipant CollaborationParticipant? @relation("CollaborationParticipantInvocation")
+  workspaceFileEvents RunWorkspaceFileEvent[]
+  workspaceExecutions RunWorkspaceExecution[]
 
   @@index([threadId, createdAt])
   @@index([agentUserId, state, createdAt])
@@ -252,6 +263,7 @@ model CollaborationRun {
   participants CollaborationParticipant[]
   invocations   AgentInvocation[]        @relation("CollaborationRunInvocation")
   conflicts     CollaborationConflict[]
+  workspace     RunWorkspace?
 
   @@unique([threadId, initiatorId, idempotencyKey])
   @@index([threadId, state, createdAt])
@@ -281,6 +293,9 @@ model CollaborationParticipant {
   collaboration CollaborationRun @relation(fields: [collaborationId], references: [id], onDelete: Cascade)
   targetUser   User              @relation(fields: [targetUserId], references: [id], onDelete: Cascade)
   invocation   AgentInvocation?  @relation("CollaborationParticipantInvocation", fields: [invocationId], references: [id], onDelete: SetNull)
+  workspacePermissions RunWorkspacePermission[]
+  workspaceFileEvents RunWorkspaceFileEvent[]
+  workspaceExecutions RunWorkspaceExecution[]
 
   @@unique([collaborationId, targetUserId])
   @@index([collaborationId, state, createdAt])
@@ -303,6 +318,118 @@ model CollaborationConflict {
   @@unique([collaborationId, type, subjectKey])
   @@index([collaborationId, state, createdAt])
   @@map("collaboration_conflicts")
+}
+
+model RunWorkspace {
+  id               String   @id @default(uuid())
+  collaborationId  String   @unique
+  threadId         String
+  workroomThreadId String?
+  relativePath     String   @unique
+  state            String   @default("ACTIVE")
+  metadata         String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  collaboration CollaborationRun @relation(fields: [collaborationId], references: [id], onDelete: Cascade)
+  thread        Thread           @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  permissions   RunWorkspacePermission[]
+  fileEvents    RunWorkspaceFileEvent[]
+  executions    RunWorkspaceExecution[]
+
+  @@index([threadId, createdAt])
+  @@index([workroomThreadId])
+  @@map("run_workspaces")
+}
+
+model RunWorkspacePermission {
+  id               String   @id @default(uuid())
+  workspaceId      String
+  agentUserId      String
+  participantId    String?
+  canRead          Boolean  @default(true)
+  canWrite         Boolean  @default(true)
+  canExecute       Boolean  @default(false)
+  commandAllowlist String?
+  grantedById      String?
+  createdAt        DateTime @default(now())
+
+  workspace   RunWorkspace              @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  agentUser   User                      @relation("RunWorkspacePermissionAgent", fields: [agentUserId], references: [id], onDelete: Cascade)
+  participant CollaborationParticipant? @relation(fields: [participantId], references: [id], onDelete: SetNull)
+  grantedBy   User?                     @relation("RunWorkspacePermissionGrantedBy", fields: [grantedById], references: [id], onDelete: SetNull)
+
+  @@unique([workspaceId, agentUserId])
+  @@index([agentUserId, createdAt])
+  @@index([participantId])
+  @@map("run_workspace_permissions")
+}
+
+model RunWorkspaceFileEvent {
+  id                String   @id @default(uuid())
+  workspaceId       String
+  actorId           String?
+  agentUserId       String?
+  invocationId      String?
+  participantId     String?
+  messageId         String?
+  artifactId        String?
+  artifactVersionId String?
+  path              String
+  operation         String
+  contentType       String?
+  size              Int?
+  checksum          String?
+  success           Boolean  @default(true)
+  errorMessage      String?
+  metadata          String?
+  createdAt         DateTime @default(now())
+
+  workspace       RunWorkspace              @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  actor           User?                     @relation("RunWorkspaceFileEventActor", fields: [actorId], references: [id], onDelete: SetNull)
+  agentUser       User?                     @relation("RunWorkspaceFileEventAgent", fields: [agentUserId], references: [id], onDelete: SetNull)
+  invocation      AgentInvocation?          @relation(fields: [invocationId], references: [id], onDelete: SetNull)
+  participant     CollaborationParticipant? @relation(fields: [participantId], references: [id], onDelete: SetNull)
+  message         Message?                  @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  artifact        Artifact?                 @relation(fields: [artifactId], references: [id], onDelete: SetNull)
+  artifactVersion ArtifactVersion?          @relation(fields: [artifactVersionId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, path, createdAt])
+  @@index([invocationId])
+  @@index([participantId])
+  @@index([artifactId])
+  @@map("run_workspace_file_events")
+}
+
+model RunWorkspaceExecution {
+  id            String   @id @default(uuid())
+  workspaceId   String
+  agentUserId   String
+  invocationId  String?
+  participantId String?
+  command       String
+  args          String?
+  cwd           String
+  status        String   @default("PENDING")
+  exitCode      Int?
+  stdout        String?
+  stderr        String?
+  durationMs    Int?
+  timeoutMs     Int
+  createdAt     DateTime @default(now())
+  startedAt     DateTime?
+  finishedAt    DateTime?
+
+  workspace   RunWorkspace              @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  agentUser   User                      @relation("RunWorkspaceExecutionAgent", fields: [agentUserId], references: [id], onDelete: Cascade)
+  invocation  AgentInvocation?          @relation(fields: [invocationId], references: [id], onDelete: SetNull)
+  participant CollaborationParticipant? @relation(fields: [participantId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, createdAt])
+  @@index([agentUserId, createdAt])
+  @@index([invocationId])
+  @@index([participantId])
+  @@map("run_workspace_executions")
 }
 
 model Skill {

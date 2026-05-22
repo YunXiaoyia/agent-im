@@ -67,6 +67,36 @@ export const artifactApi = {
   ) => api.post(`/threads/${threadId}/artifacts/${artifactId}/deployments`, data),
 };
 
+export const workspaceApi = {
+  get: (workspaceId: string) => api.get(`/workspaces/${workspaceId}`),
+  readFile: (workspaceId: string, params: { path: string; agentUserId?: string }) =>
+    api.get(`/workspaces/${workspaceId}/files`, { params }),
+  writeFile: (
+    workspaceId: string,
+    data: {
+      path: string;
+      content: string;
+      agentUserId?: string;
+      invocationId?: string;
+      participantId?: string;
+      contentType?: string;
+      metadata?: Record<string, unknown> | null;
+    }
+  ) => api.post(`/workspaces/${workspaceId}/files`, data),
+  execute: (
+    workspaceId: string,
+    data: {
+      agentUserId: string;
+      invocationId?: string;
+      participantId?: string;
+      command: string;
+      args?: string[];
+      cwd?: string;
+      timeoutMs?: number;
+    }
+  ) => api.post(`/workspaces/${workspaceId}/executions`, data),
+};
+
 export const agentApi = {
   list: () => api.get('/agents'),
   update: (

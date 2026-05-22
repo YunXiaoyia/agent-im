@@ -214,11 +214,16 @@ function serializeHandoffDigest(context: ChatContext): string | null {
     'Handoff digest:',
     `Summary: ${digest.summary}`,
     `Task goal: ${digest.taskGoal}`,
+    digest.workspace
+      ? `Run workspace: ${digest.workspace.relativePath}; read=${digest.workspace.permissions.canRead}; write=${digest.workspace.permissions.canWrite}; execute=${digest.workspace.permissions.canExecute}; allowed commands=${digest.workspace.permissions.commandAllowlist.join(', ') || 'none'}`
+      : null,
     `Completed conclusions: ${digest.completedConclusions.join('; ') || 'none'}`,
     `Open questions: ${digest.openQuestions.join('; ') || 'none'}`,
     `Artifact refs: ${artifactRefs}`,
     `Role constraints: ${digest.roleConstraints.join('; ') || 'none'}`,
-  ].join('\n');
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 function toAnthropicMessages(context: ChatContext) {

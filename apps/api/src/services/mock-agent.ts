@@ -167,12 +167,17 @@ export class MockAgentService implements AgentService {
     return [
       `我已接收上下文摘要：${digest.summary}`,
       `任务目标：${digest.taskGoal}`,
+      digest.workspace
+        ? `Run Workspace：${digest.workspace.relativePath}；权限：read=${digest.workspace.permissions.canRead}, write=${digest.workspace.permissions.canWrite}, execute=${digest.workspace.permissions.canExecute}`
+        : null,
       `已完成结论：${conclusions}`,
       `未决问题：${openQuestions}`,
       `产物引用：${artifactRefs}`,
       `角色约束：${digest.roleConstraints.join('；') || this.options.role}`,
       '我会基于以上上下文继续处理，不需要用户重复背景。',
-    ].join('\n');
+    ]
+      .filter(Boolean)
+      .join('\n');
   }
 
   private buildArtifactResponse(): string {

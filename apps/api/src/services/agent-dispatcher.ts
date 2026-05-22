@@ -16,6 +16,7 @@ import { agentRuntimeRegistry } from './agent-runtime';
 import { buildInvocationDto, buildMessageDto, createSystemMessage } from './chat-messages';
 import { listArtifactsForMessages, syncArtifactsForMessage } from './artifacts';
 import { notifyInvocationFinalized } from './invocation-observer';
+import { findWorkspaceContextForInvocation } from './run-workspace';
 import {
   findInvocationById,
   findInvocationByIdempotencyKey,
@@ -684,6 +685,10 @@ export async function dispatchSingleInvocation(invocationId: string) {
       contextMessages,
     });
   const skills = await fetchAgentSkills(invocation.agentUserId);
+  const workspaceContext = await findWorkspaceContextForInvocation({
+    collaborationId: invocation.collaborationId,
+    agentUserId: invocation.agentUserId,
+  });
   const { placeholder, dto: placeholderDto } = await ensureInvocationPlaceholder(
     invocation.id,
     invocation.threadId,
@@ -739,6 +744,7 @@ export async function dispatchSingleInvocation(invocationId: string) {
       depth: invocation.depth,
       skills,
       handoffDigest,
+      workspace: workspaceContext,
       abortSignal: controller.signal,
     })) {
       if (controller.signal.aborted) {

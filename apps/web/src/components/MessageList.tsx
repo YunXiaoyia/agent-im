@@ -270,13 +270,23 @@ export default function MessageList({ onOpenArtifact }: { onOpenArtifact?: (arti
 
       {isWorkroom && currentWorkroomRun && (
         <div className="px-6 py-2 bg-white/60 border-b border-[#dee0e3]/60 flex-shrink-0">
-          <div className="max-w-4xl mx-auto w-full flex items-center justify-between gap-3 text-[11px] text-[#646a73]">
-            <span className="truncate">
-              run {currentWorkroomRun.id} · 主线程 {currentWorkroomRun.threadId}
-            </span>
-            <span className="flex-shrink-0">
-              {currentWorkroomRun.state} · {currentWorkroomRun.participants.length} 个子任务
-            </span>
+          <div className="max-w-4xl mx-auto w-full flex flex-col gap-1 text-[11px] text-[#646a73]">
+            <div className="flex items-center justify-between gap-3">
+              <span className="truncate">
+                run {currentWorkroomRun.id} · 主线程 {currentWorkroomRun.threadId}
+              </span>
+              <span className="flex-shrink-0">
+                {currentWorkroomRun.state} · {currentWorkroomRun.participants.length} 个子任务
+              </span>
+            </div>
+            {currentWorkroomRun.workspace && (
+              <div className="flex items-center justify-between gap-3 text-[#3370ff]">
+                <span className="truncate">workspace {currentWorkroomRun.workspace.relativePath}</span>
+                <span className="flex-shrink-0">
+                  {currentWorkroomRun.workspace.files.length} 文件 · {currentWorkroomRun.workspace.executions.length} 执行
+                </span>
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -9,11 +9,14 @@ import {
   CollaborationRunState,
   CollaborationTaskPriority,
   CollaborationTriggerType,
+  WorkspaceFileOperation,
   type ThreadDTO,
   type CollaborationRunDTO,
   type CollaborationTriggerType as CollaborationTriggerTypeType,
   type AgentHandoffDigest,
   type AgentResultDigest,
+  type AgentWorkspaceContext,
+  type RunWorkspaceDTO,
 } from '@agent-im/shared';
 import { prisma } from '../prisma';
 import { createAuditLog } from './audit-log';
@@ -41,6 +44,14 @@ import {
   updateCollaborationRun,
 } from './collaboration-repo';
 import { findInvocationById, updateInvocationRow } from './invocation-repo';
+import {
+  buildWorkspaceContext,
+  createRunWorkspace,
+  exportArtifactVersionToWorkspace,
+  getRunWorkspaceByCollaborationId,
+  grantWorkspacePermission,
+  writeWorkspaceFile,
+} from './run-workspace';
 
 type ParticipantWithUser = {
   id: string;
@@ -94,6 +105,7 @@ type CollaborationRow = {
   finishedAt: Date | null;
   canceledAt: Date | null;
   workroomThread: ThreadDTO | null;
+  workspace: RunWorkspaceDTO | null;
   participants: ParticipantWithUser[];
   conflicts: Array<{
     id: string;
@@ -434,6 +446,7 @@ async function buildBaseHandoffDigest(input: {
   sourceMessageId: string;
   callbackToId: string;
   triggerUserId: string;
+  workspace?: AgentWorkspaceContext | null;
 }): Promise<AgentHandoffDigest> {
   type ArtifactRefRow = {
     id: string;
@@ -506,8 +519,71 @@ async function buildBaseHandoffDigest(input: {
     callbackToId: input.callbackToId,
     triggerUserId: input.triggerUserId,
     context: input.context || null,
+    workspace: input.workspace || null,
     generatedAt: new Date().toISOString(),
   };
+}
+
+function buildPmWorkspaceContext(input: {
+  workspace: RunWorkspaceDTO;
+  agentUserId: string;
+}): AgentWorkspaceContext {
+  return {
+    workspaceId: input.workspace.id,
+    collaborationId: input.workspace.collaborationId,
+    threadId: input.workspace.threadId,
+    runId: input.workspace.collaborationId,
+    relativePath: input.workspace.relativePath,
+    agentUserId: input.agentUserId,
+    permissions: {
+      canRead: true,
+      canWrite: false,
+      canExecute: false,
+      commandAllowlist: [],
+    },
+  };
+}
+
+function buildWorkspacePlanDocument(input: {
+  question: string;
+  threadId: string;
+  runId: string;
+  workroomThreadId: string;
+  plan: string;
+  tasks: PlannedCollaborationTask[];
+}) {
+  return [
+    `# Run Workspace Plan`,
+    '',
+    `- run: ${input.runId}`,
+    `- thread: ${input.threadId}`,
+    `- workroom: ${input.workroomThreadId}`,
+    `- question: ${input.question}`,
+    '',
+    input.plan,
+    '',
+    '## Agent Permissions',
+    ...input.tasks.map((task) => `- ${task.targetAgentId}: read/write${task.role === AgentRole.DEV || task.role === AgentRole.QA ? '/execute' : ''}`),
+  ].join('\n');
+}
+
+function buildTaskWorkspaceDocument(input: {
+  runId: string;
+  participantId: string;
+  task: PlannedCollaborationTask;
+}) {
+  return [
+    `# ${input.task.taskTitle}`,
+    '',
+    `- run: ${input.runId}`,
+    `- participant: ${input.participantId}`,
+    `- agent: ${input.task.targetAgentId}`,
+    `- role: ${input.task.role || 'AGENT'}`,
+    `- priority: ${input.task.priority}`,
+    `- dependsOn: ${input.task.dependsOn.length ? input.task.dependsOn.join(', ') : 'none'}`,
+    '',
+    input.task.taskPrompt,
+  ].join('\n');
 }
 
 function buildParticipantHandoffDigest(input: {
@@ -519,6 +595,7 @@ function buildParticipantHandoffDigest(input: {
   providerSessionId: string | null;
   rootInvocationId: string;
   dependsOn: string[];
+  workspace?: AgentWorkspaceContext | null;
 }): AgentHandoffDigest {
   return {
     ...input.baseDigest,
@@ -545,6 +622,7 @@ function buildParticipantHandoffDigest(input: {
     taskTitle: input.task.taskTitle,
     taskPrompt: input.task.taskPrompt,
     targetAgentId: input.targetAgentId,
+    workspace: input.workspace || input.baseDigest.workspace || null,
     generatedAt: new Date().toISOString(),
   };
 }
@@ -630,6 +708,7 @@ function toDto(run: CollaborationRow): CollaborationRunDTO {
     threadId: run.threadId,
     workroomThreadId: run.workroomThreadId,
     workroomThread: run.workroomThread,
+    workspace: run.workspace,
     initiatorId: run.initiatorId,
     callbackToId: run.callbackToId,
     question: run.question,
@@ -722,6 +801,7 @@ async function loadCollaboration(collaborationId: string): Promise<Collaboration
   }
 
   const conflicts = await listCollaborationConflictsByRunId(collaborationId);
+  const workspace = await getRunWorkspaceByCollaborationId(collaborationId);
   const workroomThread = run.workroomThreadId
     ? await prisma.thread.findUnique({
         where: { id: run.workroomThreadId },
@@ -731,6 +811,7 @@ async function loadCollaboration(collaborationId: string): Promise<Collaboration
   const dto = {
     ...run,
     workroomThread: workroomThread ? serializeThread(workroomThread) : null,
+    workspace,
     participants: participantsWithUsers,
     conflicts,
   };
@@ -914,6 +995,22 @@ async function buildParentContextDigest(run: CollaborationRow): Promise<AgentHan
     callbackToId: run.callbackToId,
     triggerUserId: run.initiatorId,
     context: run.context,
+    workspace: run.workspace
+      ? {
+          workspaceId: run.workspace.id,
+          collaborationId: run.workspace.collaborationId,
+          threadId: run.workspace.threadId,
+          runId: run.workspace.collaborationId,
+          relativePath: run.workspace.relativePath,
+          agentUserId: run.callbackToId,
+          permissions: {
+            canRead: true,
+            canWrite: false,
+            canExecute: false,
+            commandAllowlist: [],
+          },
+        }
+      : null,
     generatedAt: new Date().toISOString(),
   };
 }
@@ -1059,6 +1156,7 @@ async function finishFromInvocation(invocationId: string): Promise<void> {
           : CollaborationParticipantState.FAILED;
 
   let resultDigest: AgentResultDigest | null = null;
+  const workspace = await getRunWorkspaceByCollaborationId(invocation.collaborationId);
   if (invocation.state === AgentInvocationState.COMPLETED && invocation.placeholderMessageId) {
     const outputMessage = await prisma.message.findUnique({
       where: { id: invocation.placeholderMessageId },
@@ -1097,6 +1195,37 @@ async function finishFromInvocation(invocationId: string): Promise<void> {
         generatedAt: new Date().toISOString(),
       };
       await updateInvocationRow(invocationId, { resultDigest: JSON.stringify(resultDigest) });
+    }
+    if (workspace && outputMessage) {
+      await writeWorkspaceFile({
+        workspaceId: workspace.id,
+        actorId: invocation.agentUserId,
+        agentUserId: invocation.agentUserId,
+        invocationId: invocation.id,
+        participantId: participant.id,
+        messageId: outputMessage.id,
+        path: `agents/${invocation.agentUserId}/output-${invocation.id}.md`,
+        content: outputMessage.content,
+        contentType: 'text/markdown',
+        operation: WorkspaceFileOperation.INVOCATION_OUTPUT,
+        metadata: {
+          state: invocation.state,
+          sourceMessageId: invocation.sourceMessageId,
+          providerSessionId: invocation.providerSessionId,
+        },
+        enforcePermission: false,
+      });
+      for (const artifact of outputMessage.artifacts) {
+        await exportArtifactVersionToWorkspace({
+          workspaceId: workspace.id,
+          actorId: invocation.agentUserId,
+          agentUserId: invocation.agentUserId,
+          invocationId: invocation.id,
+          participantId: participant.id,
+          messageId: outputMessage.id,
+          artifact,
+        });
+      }
     }
   }
 
@@ -1209,27 +1338,6 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
     targets,
     question: input.question,
   });
-  const anchorMessage = await emitSystemMessage(
-    workroomThread.id,
-    [
-      `工作室启动：${input.question}`,
-      `主线程：${input.threadId}`,
-      `run：${runId}`,
-      `成员：${workroomThread.members.map((member) => member.user.nickname || member.user.username).join('、')}`,
-    ].join('\n')
-  );
-  await emitSystemMessage(input.threadId, `PM 工作室已创建：${workroomThread.name || workroomThread.id}\nrun：${runId}\n请从工作记录入口查看任务分派、讨论、失败、冲突和结论。`);
-  const baseHandoffDigest = await buildBaseHandoffDigest({
-    runId,
-    threadId: workroomThread.id,
-    parentThreadId: input.threadId,
-    question: input.question,
-    context: input.context || null,
-    plan,
-    sourceMessageId: anchorMessage.message.id,
-    callbackToId: input.callbackTo,
-    triggerUserId: input.initiatorId,
-  });
   await insertCollaborationRun({
     id: runId,
     threadId: input.threadId,
@@ -1238,8 +1346,8 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
     callbackToId: input.callbackTo,
     question: input.question,
     context: input.context || null,
-    plan,
-    handoffDigest: JSON.stringify(baseHandoffDigest),
+    plan: null,
+    handoffDigest: null,
     dispatchStrategy: 'parallel',
     triggerType: input.triggerType,
     searchEvidenceRefs: searchEvidenceRefs.length > 0 ? JSON.stringify(searchEvidenceRefs) : null,
@@ -1253,6 +1361,63 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
     startedAt: new Date(),
     finishedAt: null,
     canceledAt: null,
+  });
+  const workspace = await createRunWorkspace({
+    collaborationId: runId,
+    threadId: input.threadId,
+    workroomThreadId: workroomThread.id,
+    createdById: input.initiatorId,
+    metadata: {
+      question: input.question,
+      triggerType: input.triggerType,
+    },
+  });
+  const anchorMessage = await emitSystemMessage(
+    workroomThread.id,
+    [
+      `工作室启动：${input.question}`,
+      `主线程：${input.threadId}`,
+      `run：${runId}`,
+      `workspace：${workspace.relativePath}`,
+      `成员：${workroomThread.members.map((member) => member.user.nickname || member.user.username).join('、')}`,
+    ].join('\n')
+  );
+  await emitSystemMessage(input.threadId, `PM 工作室已创建：${workroomThread.name || workroomThread.id}\nrun：${runId}\nworkspace：${workspace.relativePath}\n请从工作记录入口查看任务分派、讨论、失败、冲突和结论。`);
+  await writeWorkspaceFile({
+    workspaceId: workspace.id,
+    actorId: input.initiatorId,
+    path: 'pm/plan.md',
+    content: buildWorkspacePlanDocument({
+      question: input.question,
+      threadId: input.threadId,
+      runId,
+      workroomThreadId: workroomThread.id,
+      plan,
+      tasks,
+    }),
+    contentType: 'text/markdown',
+    operation: WorkspaceFileOperation.PM_DOCUMENT,
+    messageId: anchorMessage.message.id,
+    metadata: {
+      source: 'collaboration.plan',
+    },
+    enforcePermission: false,
+  });
+  const baseHandoffDigest = await buildBaseHandoffDigest({
+    runId,
+    threadId: workroomThread.id,
+    parentThreadId: input.threadId,
+    question: input.question,
+    context: input.context || null,
+    plan,
+    sourceMessageId: anchorMessage.message.id,
+    callbackToId: input.callbackTo,
+    triggerUserId: input.initiatorId,
+    workspace: buildPmWorkspaceContext({ workspace, agentUserId: input.initiatorId }),
+  });
+  await updateCollaborationRun(runId, {
+    plan,
+    handoffDigest: JSON.stringify(baseHandoffDigest),
   });
 
   for (const targetUserId of targets) {
@@ -1276,6 +1441,37 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
       startedAt: null,
       finishedAt: null,
     });
+    const permission = await grantWorkspacePermission({
+      workspaceId: workspace.id,
+      agentUserId: targetUserId,
+      participantId,
+      grantedById: input.initiatorId,
+      canRead: true,
+      canWrite: true,
+      canExecute: task.role === AgentRole.DEV || task.role === AgentRole.QA,
+      commandAllowlist: task.role === AgentRole.DEV || task.role === AgentRole.QA ? ['node', 'npm', 'pnpm', 'npx', 'tsc', 'vitest', 'echo'] : [],
+    });
+    await writeWorkspaceFile({
+      workspaceId: workspace.id,
+      actorId: input.initiatorId,
+      agentUserId: targetUserId,
+      participantId,
+      path: `tasks/${targetUserId}/task.md`,
+      content: buildTaskWorkspaceDocument({
+        runId,
+        participantId,
+        task,
+      }),
+      contentType: 'text/markdown',
+      operation: WorkspaceFileOperation.TASK_DOCUMENT,
+      messageId: anchorMessage.message.id,
+      metadata: {
+        targetAgentId: targetUserId,
+        role: task.role,
+        permissionId: permission.id,
+      },
+      enforcePermission: false,
+    });
 
     const invocation = await createInvocationRecord({
       threadId: workroomThread.id,
@@ -1295,6 +1491,7 @@ export async function createCollaborationRun(input: CollaborationStartInput): Pr
       providerSessionId: invocation.invocation.providerSessionId,
       rootInvocationId: invocation.invocation.rootInvocationId,
       dependsOn: task.dependsOn,
+      workspace: buildWorkspaceContext({ workspace: { ...workspace, permissions: [permission] }, agentUserId: targetUserId }),
     });
 
     await updateCollaborationParticipant(participantId, {

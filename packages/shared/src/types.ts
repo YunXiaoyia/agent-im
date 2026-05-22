@@ -106,6 +106,31 @@ export enum CollaborationConflictState {
   RESOLVED = 'RESOLVED',
 }
 
+export enum RunWorkspaceState {
+  ACTIVE = 'ACTIVE',
+  ARCHIVED = 'ARCHIVED',
+}
+
+export enum WorkspaceFileOperation {
+  PM_DOCUMENT = 'PM_DOCUMENT',
+  TASK_DOCUMENT = 'TASK_DOCUMENT',
+  INVOCATION_OUTPUT = 'INVOCATION_OUTPUT',
+  ARTIFACT_EXPORT = 'ARTIFACT_EXPORT',
+  CREATE = 'CREATE',
+  UPDATE = 'UPDATE',
+  READ = 'READ',
+  DELETE = 'DELETE',
+}
+
+export enum WorkspaceExecutionStatus {
+  PENDING = 'PENDING',
+  RUNNING = 'RUNNING',
+  SUCCEEDED = 'SUCCEEDED',
+  FAILED = 'FAILED',
+  TIMED_OUT = 'TIMED_OUT',
+  BLOCKED = 'BLOCKED',
+}
+
 export interface UserDTO {
   id: string;
   username: string;
@@ -333,7 +358,23 @@ export interface AgentHandoffDigest {
   callbackToId?: string | null;
   triggerUserId?: string | null;
   context?: string | null;
+  workspace?: AgentWorkspaceContext | null;
   generatedAt: string;
+}
+
+export interface AgentWorkspaceContext {
+  workspaceId: string;
+  collaborationId: string;
+  threadId: string;
+  runId: string;
+  relativePath: string;
+  agentUserId: string;
+  permissions: {
+    canRead: boolean;
+    canWrite: boolean;
+    canExecute: boolean;
+    commandAllowlist: string[];
+  };
 }
 
 export interface ChatContext {
@@ -347,6 +388,7 @@ export interface ChatContext {
   depth: number;
   skills?: SkillDTO[];
   handoffDigest?: AgentHandoffDigest | null;
+  workspace?: AgentWorkspaceContext | null;
   abortSignal?: InvocationSignalLike;
 }
 
@@ -433,6 +475,7 @@ export interface CollaborationRunDTO {
   threadId: string;
   workroomThreadId: string | null;
   workroomThread: ThreadDTO | null;
+  workspace: RunWorkspaceDTO | null;
   initiatorId: string;
   callbackToId: string;
   question: string;
@@ -454,4 +497,88 @@ export interface CollaborationRunDTO {
   canceledAt: string | null;
   participants: CollaborationParticipantDTO[];
   conflicts: CollaborationConflictDTO[];
+}
+
+export interface WorkspacePermissionDTO {
+  id: string;
+  workspaceId: string;
+  agentUserId: string;
+  participantId: string | null;
+  canRead: boolean;
+  canWrite: boolean;
+  canExecute: boolean;
+  commandAllowlist: string[];
+  grantedById: string | null;
+  createdAt: string;
+}
+
+export interface WorkspaceFileEventDTO {
+  id: string;
+  workspaceId: string;
+  actorId: string | null;
+  agentUserId: string | null;
+  invocationId: string | null;
+  participantId: string | null;
+  messageId: string | null;
+  artifactId: string | null;
+  artifactVersionId: string | null;
+  path: string;
+  operation: WorkspaceFileOperation | string;
+  contentType: string | null;
+  size: number | null;
+  checksum: string | null;
+  success: boolean;
+  errorMessage: string | null;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+export interface WorkspaceFileEntryDTO {
+  path: string;
+  operation: WorkspaceFileOperation | string;
+  contentType: string | null;
+  size: number | null;
+  checksum: string | null;
+  messageId: string | null;
+  artifactId: string | null;
+  artifactVersionId: string | null;
+  invocationId: string | null;
+  participantId: string | null;
+  updatedAt: string;
+}
+
+export interface WorkspaceExecutionDTO {
+  id: string;
+  workspaceId: string;
+  agentUserId: string;
+  invocationId: string | null;
+  participantId: string | null;
+  command: string;
+  args: string[];
+  cwd: string;
+  status: WorkspaceExecutionStatus | string;
+  exitCode: number | null;
+  stdout: string | null;
+  stderr: string | null;
+  durationMs: number | null;
+  timeoutMs: number;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface RunWorkspaceDTO {
+  id: string;
+  collaborationId: string;
+  threadId: string;
+  workroomThreadId: string | null;
+  relativePath: string;
+  state: RunWorkspaceState | string;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+  updatedAt: string;
+  permissions: WorkspacePermissionDTO[];
+  files: WorkspaceFileEntryDTO[];
+  fileEvents: WorkspaceFileEventDTO[];
+  executions: WorkspaceExecutionDTO[];
 }

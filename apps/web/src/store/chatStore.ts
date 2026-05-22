@@ -76,6 +76,7 @@ export interface CollaborationRun {
   threadId: string;
   workroomThreadId: string | null;
   workroomThread: Thread | null;
+  workspace: RunWorkspace | null;
   initiatorId: string;
   callbackToId: string;
   question: string;
@@ -98,6 +99,52 @@ export interface CollaborationRun {
     details: string | null;
     createdAt: string;
     resolvedAt: string | null;
+  }>;
+}
+
+export interface RunWorkspace {
+  id: string;
+  collaborationId: string;
+  threadId: string;
+  workroomThreadId: string | null;
+  relativePath: string;
+  state: string;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+  updatedAt: string;
+  permissions: Array<{
+    id: string;
+    workspaceId: string;
+    agentUserId: string;
+    participantId: string | null;
+    canRead: boolean;
+    canWrite: boolean;
+    canExecute: boolean;
+    commandAllowlist: string[];
+    grantedById: string | null;
+    createdAt: string;
+  }>;
+  files: Array<{
+    path: string;
+    operation: string;
+    contentType: string | null;
+    size: number | null;
+    checksum: string | null;
+    updatedAt: string;
+  }>;
+  executions: Array<{
+    id: string;
+    workspaceId: string;
+    agentUserId: string;
+    invocationId: string | null;
+    participantId: string | null;
+    command: string;
+    args: string[];
+    cwd: string;
+    status: string;
+    exitCode: number | null;
+    createdAt: string;
+    finishedAt: string | null;
   }>;
 }
 
