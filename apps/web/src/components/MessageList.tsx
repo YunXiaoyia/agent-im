@@ -184,31 +184,34 @@ export default function MessageList({ onOpenArtifact }: { onOpenArtifact?: (arti
   });
 
   return (
-    <div className="flex-1 flex flex-col bg-[#f5f5f5] min-h-0">
+    <div className="flex-1 flex flex-col bg-[#f5f6f7] min-h-0 relative">
       {/* Header */}
-      <div className="px-5 py-3 bg-white/80 backdrop-blur-sm border-b border-gray-200/80 flex items-center justify-between flex-shrink-0 z-10">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-full bg-gradient-to-br from-blue-400 to-blue-600 flex items-center justify-center text-white text-xs font-bold">
-            {currentThread.name ? currentThread.name.charAt(0) : '#'}
-          </div>
-          <div>
-            <h2 className="font-semibold text-gray-800 text-sm">
-              {currentThread.name || currentThread.members.map((m) => m.user.nickname || m.user.username).join(', ')}
-            </h2>
-            <div className="text-xs text-gray-400">
-              {currentThread.type === 'DIRECT' ? '私聊' : '群聊'} · {currentThread.members.length} 人
+      <div className="px-6 py-3.5 bg-white/85 backdrop-blur-md border-b border-[#dee0e3]/80 flex items-center justify-between flex-shrink-0 z-10 shadow-[0_1px_4px_rgba(31,35,41,0.02)]">
+        <div className="max-w-4xl mx-auto w-full flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-8.5 h-8.5 rounded-xl bg-gradient-to-tr from-[#3370ff] to-[#4e83ff] flex items-center justify-center text-white text-xs font-bold shadow-[0_2px_6px_rgba(51,112,255,0.15)]">
+              {currentThread.name ? currentThread.name.charAt(0) : '#'}
+            </div>
+            <div>
+              <h2 className="font-bold text-[#1f2329] text-xs">
+                {currentThread.name || currentThread.members.map((m) => m.user.nickname || m.user.username).join(', ')}
+              </h2>
+              <div className="text-[10px] text-[#646a73] font-medium mt-0.5">
+                {currentThread.type === 'DIRECT' ? '私聊' : '群聊'} · {currentThread.members.length} 人
+              </div>
             </div>
           </div>
         </div>
       </div>
 
       {/* Messages */}
-      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-2 custom-scrollbar" data-testid="message-list">
+      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-6 py-5 custom-scrollbar" data-testid="message-list">
+        <div className="max-w-4xl mx-auto w-full space-y-4">
         {messageGroups.map((group) => (
-          <div key={group.date}>
+          <div key={group.date} className="space-y-4">
             {/* Date divider */}
-            <div className="flex justify-center my-4">
-              <span className="px-3 py-1 bg-gray-200/70 text-gray-500 text-xs rounded-full">
+            <div className="flex justify-center my-6">
+              <span className="px-3.5 py-1 bg-[#dee0e3]/60 text-[#646a73] text-[10px] font-semibold rounded-full tracking-wide">
                 {group.date}
               </span>
             </div>
@@ -222,22 +225,22 @@ export default function MessageList({ onOpenArtifact }: { onOpenArtifact?: (arti
               return (
                 <div
                   key={msg.id}
-                  className={`flex ${isHuman ? 'justify-end' : 'justify-start'} mb-4`}
+                  className={`flex ${isHuman ? 'justify-end' : 'justify-start'} mb-5 group/msg`}
                   data-testid={isAgent ? 'agent-message' : isHuman ? 'human-message' : undefined}
                 >
                   {!isHuman && (
-                    <div className="mr-2.5 mt-1">
+                    <div className="mr-3 mt-1.5 transition-transform group-hover/msg:scale-105 duration-200">
                       <Avatar name={msg.sender.nickname || msg.sender.username} isAgent={isAgent} />
                     </div>
                   )}
 
-                  <div className={`max-w-[65%] ${isHuman ? 'items-end' : 'items-start'} flex flex-col`}>
+                  <div className={`max-w-[68%] ${isHuman ? 'items-end' : 'items-start'} flex flex-col`}>
                     {/* Sender name */}
                     {!isHuman && (
-                      <span className="text-xs text-gray-400 mb-1 ml-1">
+                      <span className="text-[11px] font-semibold text-[#646a73] mb-1.5 ml-1 flex items-center gap-1.5">
                         {msg.sender.nickname || msg.sender.username}
                         {isAgent && (
-                          <span className="ml-1.5 text-[10px] bg-purple-100 text-purple-600 px-1.5 py-0.5 rounded-full font-medium">
+                          <span className="text-[9px] bg-purple-50 text-[#7f3eff] border border-[#7f3eff]/20 px-1.5 py-0.5 rounded-full font-bold">
                             智能体
                           </span>
                         )}
@@ -246,34 +249,42 @@ export default function MessageList({ onOpenArtifact }: { onOpenArtifact?: (arti
 
                     {/* Bubble */}
                     <div
-                      className={`relative px-4 py-2.5 rounded-2xl text-sm leading-relaxed shadow-sm ${
+                      className={`relative px-4 py-3 rounded-2xl text-xs leading-relaxed transition-premium ${
                         isHuman
-                          ? 'bg-[#95ec69] text-gray-900 rounded-br-md'
+                          ? 'bg-[#3370ff] text-white rounded-br-sm shadow-[0_2px_8px_rgba(51,112,255,0.12)]'
                           : isAgent
-                          ? 'bg-white text-gray-800 border border-purple-100/60 rounded-bl-md'
-                          : 'bg-white text-gray-800 border border-gray-100 rounded-bl-md'
+                          ? 'bg-[#f9f5ff] text-[#1f2329] border border-purple-200/50 rounded-bl-sm shadow-[0_2px_8px_rgba(127,62,255,0.03)]'
+                          : 'bg-white text-[#1f2329] border border-[#dee0e3]/60 rounded-bl-sm shadow-[0_2px_6px_rgba(31,35,41,0.02)]'
                       }`}
                     >
                       <div className="whitespace-pre-wrap break-words">{renderContent(displayContent)}</div>
                       {msg.artifacts && msg.artifacts.length > 0 && (
-                        <div className="mt-3 pt-3 border-t border-gray-200/80 space-y-2">
+                        <div className={`mt-3.5 pt-3.5 border-t space-y-2.5 ${isHuman ? 'border-white/20' : 'border-gray-200/80'}`}>
                           {msg.artifacts.map((artifact) => (
                             <button
                               key={artifact.id}
                               type="button"
                               onClick={() => onOpenArtifact?.(artifact)}
-                              className="w-full text-left flex items-center gap-3 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 hover:border-blue-300 hover:bg-blue-50 transition-colors"
+                              className={`w-full text-left flex items-center gap-3 rounded-xl border px-3.5 py-3 transition-premium cursor-pointer ${
+                                isHuman
+                                  ? 'border-white/10 bg-white/10 hover:bg-white/20 hover:border-white/20 text-white'
+                                  : 'border-[#dee0e3] bg-white hover:border-[#3370ff] hover:bg-[#e8f3ff]/30 text-[#1f2329]'
+                              }`}
                             >
-                              <span className="w-9 h-9 rounded-md bg-white border border-gray-200 flex items-center justify-center text-xs font-semibold text-blue-700 flex-shrink-0">
+                              <span className={`w-9.5 h-9.5 rounded-lg border flex items-center justify-center text-sm font-bold flex-shrink-0 shadow-sm ${
+                                isHuman
+                                  ? 'bg-white/15 border-white/10 text-white'
+                                  : 'bg-[#e8f3ff] border-[#3370ff]/10 text-[#3370ff]'
+                              }`}>
                                 {artifactIcon(artifact.kind)}
                               </span>
                               <span className="min-w-0 flex-1">
-                                <span className="block text-sm font-medium text-gray-900 truncate">{artifact.title}</span>
-                                <span className="block text-xs text-gray-500">
+                                <span className={`block text-xs font-bold truncate ${isHuman ? 'text-white' : 'text-[#1f2329]'}`}>{artifact.title}</span>
+                                <span className={`block text-[10px] mt-0.5 font-medium ${isHuman ? 'text-white/70' : 'text-[#646a73]'}`}>
                                   {artifactLabel(artifact.kind)} · v{artifact.latestVersion.version} · {artifact.versionCount} 个版本
                                 </span>
                               </span>
-                              <span className="text-xs text-blue-700 font-medium">打开</span>
+                              <span className={`text-[11px] font-bold ${isHuman ? 'text-white' : 'text-[#3370ff]'}`}>打开</span>
                             </button>
                           ))}
                         </div>
@@ -281,13 +292,13 @@ export default function MessageList({ onOpenArtifact }: { onOpenArtifact?: (arti
                     </div>
 
                     {/* Time */}
-                    <span className={`text-[11px] text-gray-400 mt-1 ${isHuman ? 'mr-1' : 'ml-1'}`}>
+                    <span className={`text-[9px] font-medium text-[#8f959e] mt-1.5 ${isHuman ? 'mr-1' : 'ml-1'}`}>
                       {formatTime(msg.createdAt)}
                     </span>
                   </div>
 
                   {isHuman && (
-                    <div className="ml-2.5 mt-1">
+                    <div className="ml-3 mt-1.5 transition-transform group-hover/msg:scale-105 duration-200">
                       <Avatar name={msg.sender.nickname || msg.sender.username} isAgent={false} />
                     </div>
                   )}
@@ -299,31 +310,33 @@ export default function MessageList({ onOpenArtifact }: { onOpenArtifact?: (arti
 
         {/* Typing indicator */}
         {currentTyping.length > 0 && (
-          <div className="flex justify-start mb-4">
-            <div className="mr-2.5 mt-1">
+          <div className="flex justify-start mb-5 animate-pulse">
+            <div className="mr-3 mt-1.5">
               <Avatar name={currentTyping[0]?.agentName || 'Agent'} isAgent={true} />
             </div>
-            <div className="bg-white px-4 py-3 rounded-2xl rounded-bl-md border border-gray-100 shadow-sm">
-              <div className="text-xs text-gray-400 mb-1.5">
+            <div className="bg-white px-4.5 py-3 rounded-2xl rounded-bl-sm border border-[#dee0e3]/60 shadow-[0_2px_8px_rgba(31,35,41,0.03)]">
+              <div className="text-[10px] font-semibold text-[#646a73] mb-2 flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-ping" />
                 {currentTyping.map((t) => t.agentName).join(', ')} 正在输入
               </div>
-              <div className="flex gap-1.5 items-center h-4">
+              <div className="flex gap-1 items-center h-3 pl-1">
                 <span
-                  className="w-2 h-2 bg-gray-400 rounded-full animate-bounce"
+                  className="w-1.5 h-1.5 bg-[#8f959e] rounded-full animate-bounce"
                   style={{ animationDelay: '0ms' }}
                 />
                 <span
-                  className="w-2 h-2 bg-gray-400 rounded-full animate-bounce"
+                  className="w-1.5 h-1.5 bg-[#8f959e] rounded-full animate-bounce"
                   style={{ animationDelay: '150ms' }}
                 />
                 <span
-                  className="w-2 h-2 bg-gray-400 rounded-full animate-bounce"
+                  className="w-1.5 h-1.5 bg-[#8f959e] rounded-full animate-bounce"
                   style={{ animationDelay: '300ms' }}
                 />
               </div>
             </div>
           </div>
         )}
+        </div>
 
         <div ref={bottomRef} />
       </div>

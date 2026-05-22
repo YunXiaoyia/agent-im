@@ -198,27 +198,34 @@ export default function AgentSettingsModal({ onClose }: AgentSettingsModalProps)
   };
 
   return (
-    <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50">
-      <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl p-6 max-h-[90vh] overflow-y-auto">
+    <div className="fixed inset-0 bg-[#1f2329]/60 backdrop-blur-sm flex items-center justify-center z-50 transition-opacity duration-300">
+      <div className="bg-white rounded-2xl shadow-[0_8px_30px_rgb(29,33,41,0.08)] w-full max-w-2xl p-6 border border-[#dee0e3]/80 max-h-[90vh] overflow-y-auto custom-scrollbar transform scale-100 transition-all duration-300 animate-scale-up">
         <div className="flex items-center justify-between mb-5">
-          <h2 className="text-lg font-semibold text-gray-800">智能体配置</h2>
+          <h2 className="text-[#1f2329] text-base font-bold flex items-center gap-2">
+            <svg className="w-5 h-5 text-[#3370ff]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 00-2.456 2.456zM16.894 20.567L16.5 21.75l-.394-1.183a2.25 2.25 0 00-1.423-1.423L13.5 18.75l1.183-.394a2.25 2.25 0 001.423-1.423l.394-1.183.394 1.183a2.25 2.25 0 001.423 1.423l1.183.394-1.183.394a2.25 2.25 0 00-1.423 1.423z" />
+            </svg>
+            智能体配置
+          </h2>
           <button
             onClick={onClose}
-            className="h-8 w-8 rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-700"
+            className="h-8 w-8 rounded-lg text-[#646a73] hover:bg-[#f2f3f5] hover:text-[#1f2329] flex items-center justify-center transition-colors cursor-pointer"
             aria-label="关闭智能体配置"
             type="button"
           >
-            x
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M6 18L18 6M6 6l12 12" />
+            </svg>
           </button>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <label className="block">
-            <span className="block text-sm font-medium text-gray-700 mb-1">智能体</span>
+            <span className="block text-xs font-semibold text-[#646a73] mb-1.5">智能体</span>
             <select
               value={selectedId}
               onChange={(event) => setSelectedId(event.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md"
+              className="w-full px-3 py-2 text-xs border border-[#dee0e3] rounded-xl focus:outline-none focus:border-[#3370ff] focus:ring-2 focus:ring-[#3370ff]/20 bg-white transition-all"
             >
               {agents.map((agent) => (
                 <option key={agent.id} value={agent.id}>
@@ -229,20 +236,20 @@ export default function AgentSettingsModal({ onClose }: AgentSettingsModalProps)
           </label>
 
           <label className="block">
-            <span className="block text-sm font-medium text-gray-700 mb-1">昵称</span>
+            <span className="block text-xs font-semibold text-[#646a73] mb-1.5">昵称</span>
             <input
               value={nickname}
               onChange={(event) => setNickname(event.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md"
+              className="w-full px-3 py-2.5 text-xs border border-[#dee0e3] rounded-xl focus:outline-none focus:border-[#3370ff] focus:ring-2 focus:ring-[#3370ff]/20 transition-all placeholder-[#c5c7ca]"
             />
           </label>
 
           <label className="block">
-            <span className="block text-sm font-medium text-gray-700 mb-1">角色</span>
+            <span className="block text-xs font-semibold text-[#646a73] mb-1.5">角色</span>
             <select
               value={role}
               onChange={(event) => setRole(event.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md"
+              className="w-full px-3 py-2 text-xs border border-[#dee0e3] rounded-xl focus:outline-none focus:border-[#3370ff] focus:ring-2 focus:ring-[#3370ff]/20 bg-white transition-all"
             >
               <option value="PM">PM</option>
               <option value="ARCHITECT">ARCHITECT</option>
@@ -253,7 +260,7 @@ export default function AgentSettingsModal({ onClose }: AgentSettingsModalProps)
           </label>
 
           <label className="block">
-            <span className="block text-sm font-medium text-gray-700 mb-1">Provider</span>
+            <span className="block text-xs font-semibold text-[#646a73] mb-1.5">Provider</span>
             <select
               value={provider}
               onChange={(event) => {
@@ -271,7 +278,7 @@ export default function AgentSettingsModal({ onClose }: AgentSettingsModalProps)
                   setApiKeyEnv(defaults.apiKeyEnv);
                 }
               }}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md"
+              className="w-full px-3 py-2 text-xs border border-[#dee0e3] rounded-xl focus:outline-none focus:border-[#3370ff] focus:ring-2 focus:ring-[#3370ff]/20 bg-white transition-all"
             >
               {providerOptions.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -282,105 +289,117 @@ export default function AgentSettingsModal({ onClose }: AgentSettingsModalProps)
           </label>
 
           <label className="block md:col-span-2">
-            <span className="block text-sm font-medium text-gray-700 mb-1">模型</span>
+            <span className="block text-xs font-semibold text-[#646a73] mb-1.5">模型</span>
             <input
               value={model}
               onChange={(event) => setModel(event.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md"
+              className="w-full px-3 py-2.5 text-xs border border-[#dee0e3] rounded-xl focus:outline-none focus:border-[#3370ff] focus:ring-2 focus:ring-[#3370ff]/20 transition-all placeholder-[#c5c7ca]"
               placeholder="gpt-4o-mini / deepseek-v4-flash / qwen2.5-coder"
             />
           </label>
         </div>
 
         {!isMock && (
-          <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-gray-100">
             <label className="block md:col-span-2">
-              <span className="block text-sm font-medium text-gray-700 mb-1">Base URL</span>
+              <span className="block text-xs font-semibold text-[#646a73] mb-1.5">Base URL</span>
               <input
                 value={baseUrl}
                 onChange={(event) => setBaseUrl(event.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md"
+                className="w-full px-3 py-2.5 text-xs border border-[#dee0e3] rounded-xl focus:outline-none focus:border-[#3370ff] focus:ring-2 focus:ring-[#3370ff]/20 transition-all placeholder-[#c5c7ca]"
                 placeholder="https://api.openai.com/v1"
               />
             </label>
 
             <label className="block">
-              <span className="block text-sm font-medium text-gray-700 mb-1">API Key 环境变量</span>
+              <span className="block text-xs font-semibold text-[#646a73] mb-1.5">API Key 环境变量</span>
               <input
                 value={apiKeyEnv}
                 onChange={(event) => setApiKeyEnv(event.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md"
+                className="w-full px-3 py-2.5 text-xs border border-[#dee0e3] rounded-xl focus:outline-none focus:border-[#3370ff] focus:ring-2 focus:ring-[#3370ff]/20 transition-all placeholder-[#c5c7ca]"
                 placeholder="OPENAI_API_KEY"
               />
             </label>
 
             <label className="block">
-              <span className="block text-sm font-medium text-gray-700 mb-1">API Key</span>
+              <span className="block text-xs font-semibold text-[#646a73] mb-1.5">API Key</span>
               <input
                 type="password"
                 value={apiKey}
                 onChange={(event) => setApiKey(event.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md"
+                className="w-full px-3 py-2.5 text-xs border border-[#dee0e3] rounded-xl focus:outline-none focus:border-[#3370ff] focus:ring-2 focus:ring-[#3370ff]/20 transition-all placeholder-[#c5c7ca]"
                 placeholder="留空则不覆盖"
               />
             </label>
 
             <label className="block">
-              <span className="block text-sm font-medium text-gray-700 mb-1">Temperature</span>
+              <span className="block text-xs font-semibold text-[#646a73] mb-1.5">Temperature</span>
               <input
                 value={temperature}
                 onChange={(event) => setTemperature(event.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md"
+                className="w-full px-3 py-2.5 text-xs border border-[#dee0e3] rounded-xl focus:outline-none focus:border-[#3370ff] focus:ring-2 focus:ring-[#3370ff]/20 transition-all placeholder-[#c5c7ca]"
                 placeholder="0.2"
               />
             </label>
 
             <label className="block">
-              <span className="block text-sm font-medium text-gray-700 mb-1">Max Tokens</span>
+              <span className="block text-xs font-semibold text-[#646a73] mb-1.5">Max Tokens</span>
               <input
                 value={maxTokens}
                 onChange={(event) => setMaxTokens(event.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md"
+                className="w-full px-3 py-2.5 text-xs border border-[#dee0e3] rounded-xl focus:outline-none focus:border-[#3370ff] focus:ring-2 focus:ring-[#3370ff]/20 transition-all placeholder-[#c5c7ca]"
                 placeholder="2048"
               />
             </label>
 
-            <label className="md:col-span-2 flex items-center gap-2 text-sm text-gray-700">
+            <label className="md:col-span-2 flex items-center gap-2 text-xs font-semibold text-[#1f2329] cursor-pointer py-1">
               <input
                 type="checkbox"
                 checked={stream}
                 onChange={(event) => setStream(event.target.checked)}
+                className="w-4 h-4 rounded text-[#3370ff] border-[#dee0e3] focus:ring-[#3370ff] transition-all cursor-pointer"
               />
               流式输出
             </label>
           </div>
         )}
 
-        <label className="block mt-5">
-          <span className="block text-sm font-medium text-gray-700 mb-1">System Prompt</span>
+        <label className="block mt-5 pt-4 border-t border-gray-100">
+          <span className="block text-xs font-semibold text-[#646a73] mb-1.5">System Prompt</span>
           <textarea
             value={systemPrompt}
             onChange={(event) => setSystemPrompt(event.target.value)}
-            className="w-full min-h-28 px-3 py-2 border border-gray-300 rounded-md"
+            className="w-full min-h-28 px-3 py-2.5 text-xs border border-[#dee0e3] rounded-xl focus:outline-none focus:border-[#3370ff] focus:ring-2 focus:ring-[#3370ff]/20 transition-all placeholder-[#c5c7ca] custom-scrollbar"
             placeholder="留空则使用角色默认提示词"
           />
         </label>
 
-        {status && <div className="mt-4 text-sm text-green-700 bg-green-50 px-3 py-2 rounded-md">{status}</div>}
-        {error && <div className="mt-4 text-sm text-red-600 bg-red-50 px-3 py-2 rounded-md">{error}</div>}
+        {status && (
+          <div className="mt-4 text-xs text-[#00b578] bg-[#e6f8f3] border border-[#00b578]/20 px-3.5 py-2.5 rounded-xl font-medium">
+            {status}
+          </div>
+        )}
+        {error && (
+          <div className="text-xs text-red-600 bg-red-50/80 border border-red-100 px-3.5 py-2.5 rounded-xl font-medium">
+            {error}
+          </div>
+        )}
 
-        <div className="flex items-center justify-end gap-2 mt-5">
+        <div className="flex items-center justify-end gap-2.5 mt-6 pt-4 border-t border-gray-100">
           <button
             type="button"
             onClick={handleHealth}
-            className="px-3 py-2 text-sm text-gray-700 rounded-md hover:bg-gray-100"
+            className="px-4 py-2 border border-[#dee0e3] text-[#1f2329] hover:bg-[#f2f3f5] rounded-xl text-xs font-semibold transition-all cursor-pointer active:scale-95 flex items-center gap-1.5"
           >
+            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+            </svg>
             检查
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="px-3 py-2 text-sm text-gray-600 rounded-md hover:bg-gray-100"
+            className="px-4 py-2 border border-[#dee0e3] text-[#646a73] hover:bg-[#f2f3f5] rounded-xl text-xs font-semibold transition-all cursor-pointer active:scale-95"
           >
             关闭
           </button>
@@ -388,7 +407,7 @@ export default function AgentSettingsModal({ onClose }: AgentSettingsModalProps)
             type="button"
             onClick={handleSave}
             disabled={!selectedAgent || saving}
-            className="px-4 py-2 text-sm bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50"
+            className="px-4 py-2 bg-[#3370ff] text-white hover:bg-[#4e83ff] disabled:opacity-50 rounded-xl text-xs font-semibold transition-all cursor-pointer shadow-[0_2px_6px_rgba(51,112,255,0.15)] active:scale-95"
           >
             {saving ? '保存中...' : '保存'}
           </button>

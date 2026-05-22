@@ -15,7 +15,7 @@ rm -f "$ROOT/apps/api/prisma/e2e-test.db" "$ROOT/apps/api/prisma/e2e-test.db-jou
 pnpm --filter api exec prisma generate
 pnpm --filter api build
 pnpm --filter api exec prisma migrate deploy
-sqlite3 "$ROOT/apps/api/prisma/e2e-test.db" < "$ROOT/e2e/scripts/seed-e2e.sql"
+node "$ROOT/apps/api/seed-e2e.js"
 
 cd "$ROOT/apps/api"
 

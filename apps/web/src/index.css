@@ -2,9 +2,21 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Custom scrollbar for modern look */
+:root {
+  --feishu-blue: #3370ff;
+  --feishu-blue-hover: #4e83ff;
+  --feishu-blue-active: #2559df;
+  --feishu-blue-soft: #e8f3ff;
+  --feishu-gray-bg: #f2f3f5;
+  --feishu-border: #dee0e3;
+  --feishu-text-primary: #1f2329;
+  --feishu-text-secondary: #646a73;
+}
+
+/* Custom scrollbar for modern sleek look */
 .custom-scrollbar::-webkit-scrollbar {
   width: 5px;
+  height: 5px;
 }
 
 .custom-scrollbar::-webkit-scrollbar-track {
@@ -12,18 +24,18 @@
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(156, 163, 175, 0.4);
-  border-radius: 10px;
+  background: rgba(31, 35, 41, 0.15);
+  border-radius: 99px;
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(156, 163, 175, 0.6);
+  background: rgba(31, 35, 41, 0.3);
 }
 
-/* Firefox */
+/* Firefox support */
 .custom-scrollbar {
   scrollbar-width: thin;
-  scrollbar-color: rgba(156, 163, 175, 0.4) transparent;
+  scrollbar-color: rgba(31, 35, 41, 0.15) transparent;
 }
 
 /* Smooth scrolling */
@@ -31,8 +43,79 @@ html {
   scroll-behavior: smooth;
 }
 
-/* Better font rendering */
+/* Premium smooth transitions */
+.transition-premium {
+  transition: all 0.25s cubic-bezier(0.25, 0.8, 0.25, 1);
+}
+
+/* Ambient glow animations for high-end Login Page */
+@keyframes ambient-glow {
+  0% {
+    transform: translate(0px, 0px) scale(1) rotate(0deg);
+  }
+  33% {
+    transform: translate(30px, -50px) scale(1.15) rotate(120deg);
+  }
+  66% {
+    transform: translate(-20px, 20px) scale(0.9) rotate(240deg);
+  }
+  100% {
+    transform: translate(0px, 0px) scale(1) rotate(360deg);
+  }
+}
+
+.animate-glow-slow {
+  animation: ambient-glow 25s infinite alternate ease-in-out;
+}
+
+.animate-glow-medium {
+  animation: ambient-glow 18s infinite alternate-reverse ease-in-out;
+}
+
+/* Floating animation */
+@keyframes float {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-8px);
+  }
+}
+
+.animate-float {
+  animation: float 6s infinite ease-in-out;
+}
+
+/* ByteDance style glassmorphism card */
+.glass-panel {
+  background: rgba(255, 255, 255, 0.75);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+}
+
+/* Feishu Input fields modern focus style */
+.feishu-input {
+  border: 1px solid #dee0e3;
+  border-radius: 8px;
+  background-color: #ffffff;
+  color: #1f2329;
+  outline: none;
+  transition: all 0.15s ease;
+}
+
+.feishu-input:focus {
+  border-color: #3370ff;
+  box-shadow: 0 0 0 3px rgba(51, 112, 255, 0.15);
+  background-color: #ffffff;
+}
+
+/* Better font rendering and core styling */
 body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  color: #1f2329;
+  background-color: #f5f6f7;
 }
+

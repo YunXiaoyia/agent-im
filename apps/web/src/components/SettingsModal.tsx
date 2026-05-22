@@ -67,83 +67,93 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
   }
 
   return (
-    <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50">
-      <div className="bg-white rounded-lg shadow-xl w-full max-w-md p-6">
+    <div className="fixed inset-0 bg-[#1f2329]/60 backdrop-blur-sm flex items-center justify-center z-50 transition-opacity duration-300">
+      <div className="bg-white rounded-2xl shadow-[0_8px_30px_rgb(29,33,41,0.08)] w-full max-w-md p-6 border border-[#dee0e3]/80 transform scale-100 transition-all duration-300 animate-scale-up">
         <div className="flex items-center justify-between mb-5">
-          <h2 className="text-lg font-semibold text-gray-800">设置</h2>
+          <h2 className="text-[#1f2329] text-base font-bold flex items-center gap-2">
+            <svg className="w-5 h-5 text-[#3370ff]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+            个人设置
+          </h2>
           <button
             onClick={onClose}
-            className="h-8 w-8 rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-700"
+            className="h-8 w-8 rounded-lg text-[#646a73] hover:bg-[#f2f3f5] hover:text-[#1f2329] flex items-center justify-center transition-colors cursor-pointer"
             aria-label="关闭设置"
             type="button"
           >
-            x
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M6 18L18 6M6 6l12 12" />
+            </svg>
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">用户名</label>
+            <label className="block text-xs font-semibold text-[#646a73] mb-1.5">用户名</label>
             <input
               value={user.username}
               disabled
-              className="w-full px-3 py-2 border border-gray-200 rounded-md bg-gray-50 text-gray-500"
+              className="w-full px-3 py-2 text-xs border border-[#dee0e3] rounded-xl bg-[#f5f6f7] text-[#8f959e] focus:outline-none"
             />
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">昵称</label>
+            <label className="block text-xs font-semibold text-[#646a73] mb-1.5">昵称</label>
             <input
               value={nickname}
               onChange={(event) => setNickname(event.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full px-3 py-2.5 text-xs border border-[#dee0e3] rounded-xl focus:outline-none focus:border-[#3370ff] focus:ring-2 focus:ring-[#3370ff]/20 transition-all placeholder-[#c5c7ca]"
               placeholder="未设置"
             />
           </div>
 
-          <div className="pt-2 border-t border-gray-100">
-            <div className="text-sm font-medium text-gray-700 mb-3">修改密码</div>
+          <div className="pt-3.5 border-t border-gray-100">
+            <div className="text-xs font-semibold text-[#646a73] mb-3">修改密码</div>
             <div className="space-y-3">
               <input
                 type="password"
                 value={currentPassword}
                 onChange={(event) => setCurrentPassword(event.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-3 py-2.5 text-xs border border-[#dee0e3] rounded-xl focus:outline-none focus:border-[#3370ff] focus:ring-2 focus:ring-[#3370ff]/20 transition-all placeholder-[#c5c7ca]"
                 placeholder="当前密码"
               />
               <input
                 type="password"
                 value={newPassword}
                 onChange={(event) => setNewPassword(event.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-3 py-2.5 text-xs border border-[#dee0e3] rounded-xl focus:outline-none focus:border-[#3370ff] focus:ring-2 focus:ring-[#3370ff]/20 transition-all placeholder-[#c5c7ca]"
                 placeholder="新密码"
               />
               <input
                 type="password"
                 value={confirmPassword}
                 onChange={(event) => setConfirmPassword(event.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-3 py-2.5 text-xs border border-[#dee0e3] rounded-xl focus:outline-none focus:border-[#3370ff] focus:ring-2 focus:ring-[#3370ff]/20 transition-all placeholder-[#c5c7ca]"
                 placeholder="确认新密码"
               />
             </div>
           </div>
 
           {error && (
-            <div className="text-sm text-red-600 bg-red-50 px-3 py-2 rounded-md">{error}</div>
+            <div className="text-xs text-red-600 bg-red-50/80 border border-red-100 px-3.5 py-2.5 rounded-xl font-medium">
+              {error}
+            </div>
           )}
 
-          <div className="flex items-center justify-end gap-2 pt-2">
+          <div className="flex items-center justify-end gap-2.5 pt-2">
             <button
               type="button"
               onClick={onClose}
-              className="px-3 py-2 text-sm text-gray-600 rounded-md hover:bg-gray-100"
+              className="px-4 py-2 border border-[#dee0e3] text-[#646a73] hover:bg-[#f2f3f5] rounded-xl text-xs font-semibold transition-all cursor-pointer active:scale-95"
             >
               取消
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="px-4 py-2 text-sm bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50"
+              className="px-4 py-2 bg-[#3370ff] text-white hover:bg-[#4e83ff] disabled:opacity-50 rounded-xl text-xs font-semibold transition-all cursor-pointer shadow-[0_2px_6px_rgba(51,112,255,0.15)] active:scale-95"
             >
               {saving ? '保存中...' : '保存'}
             </button>
