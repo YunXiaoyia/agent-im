@@ -42,3 +42,6 @@ Thumbs.db
 .specify/
 .agents/
 AGENTS.md
+
+# Local reference links for SDD context
+docs/references/
