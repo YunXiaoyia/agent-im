@@ -35,6 +35,7 @@ export interface CreateRunLogV2Input {
 const SECRET_PATTERNS = [
   /(authorization:\s*bearer\s+)[^\s,;]+/gi,
   /([?&](?:api[_-]?key|token|access_token)=)[^&\s]+/gi,
+  /((?:api[_-]?key|access[_-]?token|refresh[_-]?token|secret)\s*[:=]\s*)[^\s,;]+/gi,
   /\b(sk-[A-Za-z0-9_-]{8,})\b/g,
   /\b([A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,})\b/g,
 ];

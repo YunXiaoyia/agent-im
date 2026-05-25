@@ -299,3 +299,28 @@ type V2ErrorResponse = {
 ```
 
 Error messages must be redacted before persistence and response serialization.
+
+### Stable Error Codes
+
+API and CLI callers should key automation on `error.code`, not human-readable `message`.
+
+| Code | HTTP | Meaning | Retry / Operator Action |
+| --- | ---: | --- | --- |
+| `INVALID_REQUEST` | 400 | Request body or query failed validation. | Fix inputs and retry. |
+| `EMPTY_CONTINUATION_TEXT` | 400 | Continue command was submitted without non-empty text. | Provide `text`. |
+| `EMPTY_GATE_ANSWER` | 400 | Human gate answer was submitted without non-empty text. | Provide `text`. |
+| `UNAUTHENTICATED` | 401 | Existing auth middleware rejected or missed credentials. | Login or refresh credentials. |
+| `FORBIDDEN` | 403 | Actor cannot access the requested run or provider operation. | Check membership/permissions. |
+| `RUN_NOT_FOUND` | 404 | Run id does not exist. | Verify run id. |
+| `RUN_OR_GATE_NOT_FOUND` | 404 | Run id or gate id does not exist for a gate answer. | Verify both ids. |
+| `IDEMPOTENCY_CONFLICT` | 409 | Reused idempotency key does not match the original request. | Use the original payload or a new key. |
+| `RUN_TERMINAL` | 409 | Run is canceled, timed out, or failed and cannot continue. | Create a new run. |
+| `GATE_NOT_OPEN` | 409 | Human gate is already answered, canceled, or closed. | Refresh status before answering. |
+| `BACKEND_UNAVAILABLE` | 503 | Mock/Hermes backend health or task creation failed. | Check backend configuration and retry. |
+| `PROVIDER_UNAVAILABLE` | 503 | Requested provider has no usable key/adapter/model. | Configure the provider or enable explicit fallback. |
+| `PROVIDER_FALLBACK_NOT_ALLOWED` | 409 | Runtime selected a different provider without fallback permission. | Retry with `allowFallback=true` only if acceptable. |
+| `INTERNAL_ERROR` | 500 | Unexpected V2 service failure. | Inspect redacted logs and retry after fixing the cause. |
+
+### Redaction Rules
+
+Responses and persisted V2 logs must redact authorization headers, bearer/JWT-like values, `apiKey`/`api_key`/`token` query parameters, `api key:` or `secret=` style text, and object keys containing `secret`, `token`, `apiKey`, `authorization`, or `password`.

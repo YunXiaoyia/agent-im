@@ -94,6 +94,18 @@ pnpm v2:status <runId> [--json] [--no-sync]
 - `conflictSummary`
 - `finalReport`
 
+### Status Checklist
+
+`--json` output must expose the raw run DTO so automation can read:
+
+- Run identity and lifecycle: `id`, `stage`, `state`, `createdAt`, `updatedAt`, `startedAt`, `finishedAt`, `canceledAt`.
+- SDD artifacts: `sddDocumentRoot`, `documents[].type`, `documents[].contentPath`, `finalReportDocumentId`.
+- Worker state: `workerTasks[].id`, `workerTasks[].role`, `workerTasks[].state`, `workerTasks[].backendTaskId`, timeout and failure fields.
+- Backend traceability: `executionBackend`, `backendParentTaskId`, `backendMappings[]`.
+- Provider traceability: `providerList`, `primaryProvider`, `fallbackAllowed`, `fallbackState`.
+- Human intervention: `humanGates[].id`, `humanGates[].type`, `humanGates[].status`, `blockedReason`, `conflictSummary`.
+- Errors: `errorCode` and redacted `errorMessage`.
+
 ## `pnpm v2:logs`
 
 ```bash
@@ -104,6 +116,16 @@ pnpm v2:logs <runId> [--tail 100] [--level info|warn|error|debug] [--json]
 
 - `runId`
 - `entries[]`: each entry includes `timestamp`, `stage`, `level`, `event`, `taskId`, `gateId`, `backendTaskId`, `provider`, `message`, `errorCode`, `metadata`.
+
+### Logs Checklist
+
+Log entries must be stable for terminal review and automation:
+
+- `runId` is present at the envelope level.
+- `entries[]` in the CLI contract maps to API `logs[]`.
+- Each log includes `id`, `createdAt`, `stage`, `level`, `event`, `message`, and optional `workerTaskId`, `humanGateId`, `backendTaskId`, `provider`, `errorCode`, `metadata`.
+- Entries are ordered oldest-to-newest after tail filtering.
+- `message` and `metadata` are redacted before persistence and before CLI rendering.
 
 ## `pnpm v2:answer`
 
@@ -159,6 +181,16 @@ pnpm v2:report <runId> [--json]
 - `providerUsage`
 - `fallbackEvents`
 - `residualRisks[]`
+
+### Report Checklist
+
+Report output must be usable even for partial or canceled runs:
+
+- `runId`, `state`, and `finalReport` are always included.
+- `sddDocuments[]` and `artifacts[]` preserve document and generated file paths.
+- `workerSummaries[]` includes worker task id, role, state, provider, and failure/blocking reason when present.
+- `failures[]`, `humanGateDecisions[]`, and `residualRisks[]` distinguish incomplete work from successful output.
+- `providerUsage` and `fallbackEvents` show requested/actual provider changes without exposing secrets.
 
 ## `pnpm v2:providers`
 

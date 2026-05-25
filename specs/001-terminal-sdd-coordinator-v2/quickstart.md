@@ -15,6 +15,8 @@ The default automated path uses mock provider and mock execution backend.
 
 `pnpm v2:run` enters an interactive terminal session by default. Use `--no-interactive` in scripts or tests that need one-shot behavior.
 
+Hermes remains optional for this feature slice. Use the mock backend for automated validation unless `HERMES_BACKEND_URL` or `HERMES_CLI` is configured for a real backend.
+
 ## Mock Run Happy Path
 
 ```bash
@@ -35,6 +37,21 @@ Expected:
 - Provider usage shows `mock`.
 - Interactive input is persisted in the same run conversation history.
 - Final report is synthesized by Coordinator.
+
+Representative non-secret JSON fields:
+
+```json
+{
+  "id": "<runId>",
+  "stage": "COMPLETED",
+  "state": "COMPLETED",
+  "executionBackend": "mock",
+  "primaryProvider": "mock",
+  "fallbackState": "NONE",
+  "documents": [{ "type": "SPEC", "contentPath": "specs/..." }],
+  "workerTasks": [{ "state": "COMPLETED", "backendTaskId": "mock-task-..." }]
+}
+```
 
 ## Continue Existing Run
 
@@ -147,6 +164,19 @@ Record manual evidence without secrets:
 - Capability model list.
 - Redacted unavailable reason or redacted error, if unavailable.
 - A short invoke result summary when a real Worker invoke is manually exercised.
+
+Manual evidence template:
+
+| Provider | Model | Timestamp | Health | Adapter | Invoke summary | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| qwen | qwen-plus | 2026-05-25T21:36Z | available=true | qwen-openai-compatible | `invokeWorkerV2` actualProvider=qwen, fallbackUsed=false, non-empty text response; V2 mock run completed with provider=qwen | Local env used mixed-case `Qwen_API_KEY`; exported `QWEN_API_KEY`/`DASHSCOPE_API_KEY` aliases in-process only. |
+| deepseek | deepseek-chat | 2026-05-25T21:36Z | available=true | deepseek-openai-compatible | `invokeWorkerV2` actualProvider=deepseek, fallbackUsed=false, non-empty text response; V2 mock run completed with provider=deepseek | Used `DEEPSEEK_API_KEY` from local env. |
+
+Caveats:
+
+- Manual provider checks must not paste secrets into terminal prompts, V2 questions, gate answers, logs, or this document.
+- If the local `.env` uses a provider-specific alias, export the adapter-supported variable name in the shell before running the CLI.
+- A missing or invalid key is an acceptable negative manual check only when the unavailable reason is provider-scoped and redacted.
 
 ## Explicit Fallback Manual Check
 

@@ -10,6 +10,7 @@ import {
   V2FallbackState,
   WorkerTaskV2State,
 } from '@agent-im/shared';
+import { redactCoordinatorV2Value } from '../src/services/coordinator-v2/coordinator-v2-logs';
 
 describe('Coordinator V2 shared contracts', () => {
   it('defines stable DTO enum values for runs, documents, workers, messages, and fallback', () => {
@@ -63,5 +64,22 @@ describe('Coordinator V2 shared contracts', () => {
 
     expect(payload.changed).toContain('run');
     expect(payload.run.providerList).toEqual(['mock']);
+  });
+
+  it('redacts provider secrets from V2 log text and metadata', () => {
+    const redacted = redactCoordinatorV2Value({
+      message: 'authorization: Bearer jwt.header.signature api_key=qwen-secret secret=deepseek-secret',
+      nested: {
+        apiKey: 'dashscope-secret',
+        token: 'deepseek-token',
+        safe: 'visible',
+      },
+    });
+
+    expect(JSON.stringify(redacted)).not.toContain('qwen-secret');
+    expect(JSON.stringify(redacted)).not.toContain('deepseek-secret');
+    expect(JSON.stringify(redacted)).not.toContain('dashscope-secret');
+    expect(JSON.stringify(redacted)).not.toContain('deepseek-token');
+    expect(JSON.stringify(redacted)).toContain('visible');
   });
 });

@@ -245,18 +245,18 @@
 
 **Purpose**: Final validation, documentation, hardening, and cleanup across all stories.
 
-- [ ] T102 [P] Add developer notes for V2 environment variables and Hermes backend assumptions in `apps/api/.env.example`
-- [ ] T103 [P] Update feature quickstart with final command outputs and known manual-provider caveats in `specs/001-terminal-sdd-coordinator-v2/quickstart.md`
-- [ ] T104 [P] Add stable error code documentation for V2 CLI/API failures in `specs/001-terminal-sdd-coordinator-v2/contracts/api.md`
-- [ ] T105 [P] Add CLI output field checklist documentation for status/logs/report commands in `specs/001-terminal-sdd-coordinator-v2/contracts/cli.md`
-- [ ] T106 Review all V2 logs/status/report outputs for secret redaction in `apps/api/src/services/coordinator-v2/coordinator-v2-logs.ts`
-- [ ] T107 Run `pnpm --filter @agent-im/shared typecheck` and fix shared contract issues in `packages/shared/src/types.ts`
-- [ ] T108 Run `pnpm --filter api typecheck` and fix API/CLI type issues in `apps/api/src/`
-- [ ] T109 Run `pnpm --filter api test` and fix V2 or regression failures in `apps/api/tests/`
-- [ ] T110 Run `pnpm --filter web test` and fix event type compatibility failures in `apps/web/`
-- [ ] T111 Run `pnpm typecheck` and fix monorepo type issues in affected packages
-- [ ] T112 Perform manual Qwen provider health and invoke check with `DASHSCOPE_API_KEY` and record non-secret evidence in `specs/001-terminal-sdd-coordinator-v2/quickstart.md`
-- [ ] T113 Perform manual DeepSeek provider health and invoke check with `DEEPSEEK_API_KEY` and record non-secret evidence in `specs/001-terminal-sdd-coordinator-v2/quickstart.md`
+- [X] T102 [P] Add developer notes for V2 environment variables and Hermes backend assumptions in `apps/api/.env.example`
+- [X] T103 [P] Update feature quickstart with final command outputs and known manual-provider caveats in `specs/001-terminal-sdd-coordinator-v2/quickstart.md`
+- [X] T104 [P] Add stable error code documentation for V2 CLI/API failures in `specs/001-terminal-sdd-coordinator-v2/contracts/api.md`
+- [X] T105 [P] Add CLI output field checklist documentation for status/logs/report commands in `specs/001-terminal-sdd-coordinator-v2/contracts/cli.md`
+- [X] T106 Review all V2 logs/status/report outputs for secret redaction in `apps/api/src/services/coordinator-v2/coordinator-v2-logs.ts`
+- [X] T107 Run `pnpm --filter @agent-im/shared typecheck` and fix shared contract issues in `packages/shared/src/types.ts`
+- [X] T108 Run `pnpm --filter api typecheck` and fix API/CLI type issues in `apps/api/src/`
+- [X] T109 Run `pnpm --filter api test` and fix V2 or regression failures in `apps/api/tests/`
+- [X] T110 Run `pnpm --filter web test` and fix event type compatibility failures in `apps/web/`
+- [X] T111 Run `pnpm typecheck` and fix monorepo type issues in affected packages
+- [X] T112 Perform manual Qwen provider health and invoke check with `DASHSCOPE_API_KEY` and record non-secret evidence in `specs/001-terminal-sdd-coordinator-v2/quickstart.md`
+- [X] T113 Perform manual DeepSeek provider health and invoke check with `DEEPSEEK_API_KEY` and record non-secret evidence in `specs/001-terminal-sdd-coordinator-v2/quickstart.md`
 
 **Phase Commit**: After T102-T113 finish final validation and documentation, commit with a Chinese message such as `完善 V2 验证文档和收尾检查`.
 
