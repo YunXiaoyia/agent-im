@@ -133,23 +133,23 @@
 
 ### Tests for User Story 3
 
-- [ ] T058 [P] [US3] Add partial failure lifecycle tests in `apps/api/tests/coordinator-v2.test.ts`
-- [ ] T059 [P] [US3] Add conflict detection and HumanGateV2 creation tests in `apps/api/tests/coordinator-v2.test.ts`
-- [ ] T060 [P] [US3] Add human gate answer and continuation API tests in `apps/api/tests/coordinator-v2.test.ts`
-- [ ] T061 [P] [US3] Add continuation trigger tests proving `v2:answer` and `v2:continue` resume or queue the next Coordinator action in `apps/api/tests/coordinator-v2.test.ts`
-- [ ] T062 [P] [US3] Add CLI tests for `v2:answer` and blocked/conflicted status output in `apps/api/tests/coordinator-v2-cli.test.ts`
-- [ ] T063 [P] [US3] Add redaction tests for gate/provider/backend errors in `apps/api/tests/coordinator-v2.test.ts`
+- [X] T058 [P] [US3] Add partial failure lifecycle tests in `apps/api/tests/coordinator-v2.test.ts`
+- [X] T059 [P] [US3] Add conflict detection and HumanGateV2 creation tests in `apps/api/tests/coordinator-v2.test.ts`
+- [X] T060 [P] [US3] Add human gate answer and continuation API tests in `apps/api/tests/coordinator-v2.test.ts`
+- [X] T061 [P] [US3] Add continuation trigger tests proving `v2:answer` and `v2:continue` resume or queue the next Coordinator action in `apps/api/tests/coordinator-v2.test.ts`
+- [X] T062 [P] [US3] Add CLI tests for `v2:answer` and blocked/conflicted status output in `apps/api/tests/coordinator-v2-cli.test.ts`
+- [X] T063 [P] [US3] Add redaction tests for gate/provider/backend errors in `apps/api/tests/coordinator-v2.test.ts`
 
 ### Implementation for User Story 3
 
-- [ ] T064 [US3] Implement partial failure review transition and successful-result preservation in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
-- [ ] T065 [US3] Implement conflict detection, conflict summary persistence, and gate creation in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
-- [ ] T066 [US3] Implement `HumanGateV2` open/answer/cancel validation in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
-- [ ] T067 [US3] Implement explicit continuation trigger after human gate answer in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
-- [ ] T068 [US3] Implement continuation after human gate answer without duplicating completed Worker tasks in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
-- [ ] T069 [US3] Implement answer-gate API handler in `apps/api/src/domains/coordinator-v2/routes.ts`
-- [ ] T070 [US3] Implement `pnpm v2:answer` CLI command and gate rendering in `apps/api/src/cli/coordinator-v2.ts`
-- [ ] T071 [US3] Emit V2 gate, continuation, and log events for open/answered/conflicted states in `apps/api/src/websocket/index.ts`
+- [X] T064 [US3] Implement partial failure review transition and successful-result preservation in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
+- [X] T065 [US3] Implement conflict detection, conflict summary persistence, and gate creation in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
+- [X] T066 [US3] Implement `HumanGateV2` open/answer/cancel validation in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
+- [X] T067 [US3] Implement explicit continuation trigger after human gate answer in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
+- [X] T068 [US3] Implement continuation after human gate answer without duplicating completed Worker tasks in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
+- [X] T069 [US3] Implement answer-gate API handler in `apps/api/src/domains/coordinator-v2/routes.ts`
+- [X] T070 [US3] Implement `pnpm v2:answer` CLI command and gate rendering in `apps/api/src/cli/coordinator-v2.ts`
+- [X] T071 [US3] Emit V2 gate, continuation, and log events for open/answered/conflicted states in `apps/api/src/websocket/index.ts`
 
 **Checkpoint**: User Story 3 is independently functional for partial failure, conflict, human gate, and explicit continuation scenarios.
 

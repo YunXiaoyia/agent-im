@@ -182,3 +182,114 @@ describe('Coordinator V2 US2 parallel worker execution and report synthesis', ()
     expect(run.finalReportDocumentId).toBeTruthy();
   });
 });
+
+describe('Coordinator V2 US3 partial failure, conflicts, and human gates', () => {
+  let token: string;
+
+  beforeAll(async () => {
+    token = await registerAndLogin(`coord_v2_us3_${Date.now()}`);
+  });
+
+  it('preserves successful worker results when a mock worker partially fails', async () => {
+    const create = await server.inject({
+      method: 'POST',
+      url: '/api/coordinator-v2/runs',
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        question: 'Mock partial failure scenario',
+        backend: 'mock',
+        providers: ['mock'],
+        interactive: false,
+        mockScenario: 'partial-failure',
+      },
+    });
+    expect(create.statusCode).toBe(201);
+    const run = JSON.parse(create.payload).run;
+    expect(run.state).toBe('PARTIAL');
+    expect(run.workerTasks.map((task: any) => task.state)).toContain('FAILED');
+    expect(run.workerTasks.some((task: any) => task.state === 'COMPLETED' && task.resultSummary)).toBe(true);
+    expect(run.finalReportDocumentId).toBeTruthy();
+  });
+
+  it('creates conflict gates and answers them through the explicit continuation path', async () => {
+    const create = await server.inject({
+      method: 'POST',
+      url: '/api/coordinator-v2/runs',
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        question: 'Mock conflict scenario',
+        backend: 'mock',
+        providers: ['mock'],
+        interactive: false,
+        mockScenario: 'conflict',
+      },
+    });
+    expect(create.statusCode).toBe(201);
+    const run = JSON.parse(create.payload).run;
+    expect(run.state).toBe('CONFLICTED');
+    expect(run.conflictSummary).toContain('disagree');
+    expect(run.humanGates).toHaveLength(1);
+    expect(run.humanGates[0]).toMatchObject({ type: 'CONFLICT', status: 'OPEN' });
+    const completedCount = run.workerTasks.filter((task: any) => task.state === 'COMPLETED').length;
+
+    const answer = await server.inject({
+      method: 'POST',
+      url: `/api/coordinator-v2/runs/${run.id}/gates/${run.humanGates[0].id}/answer`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { text: 'Use the implementation recommendation and continue' },
+    });
+    expect(answer.statusCode).toBe(200);
+    const answered = JSON.parse(answer.payload);
+    expect(answered.gate.status).toBe('ANSWERED');
+    expect(answered.continuationQueued).toBe(false);
+    expect(answered.run.state).toBe('COMPLETED');
+    expect(answered.run.workerTasks.filter((task: any) => task.state === 'COMPLETED')).toHaveLength(completedCount);
+    expect(answered.run.messages.map((message: any) => message.source)).toContain('HUMAN_GATE_ANSWER');
+  });
+
+  it('opens missing-info gates, allows continue to resume, and redacts gate/backend logs', async () => {
+    const create = await server.inject({
+      method: 'POST',
+      url: '/api/coordinator-v2/runs',
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        question: 'Mock missing information gate',
+        backend: 'mock',
+        providers: ['mock'],
+        interactive: false,
+        mockScenario: 'gate',
+      },
+    });
+    expect(create.statusCode).toBe(201);
+    const run = JSON.parse(create.payload).run;
+    expect(run.state).toBe('BLOCKED');
+    expect(run.humanGates[0]).toMatchObject({ type: 'MISSING_INFO', status: 'OPEN' });
+
+    const continuation = await server.inject({
+      method: 'POST',
+      url: `/api/coordinator-v2/runs/${run.id}/continue`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { text: 'Queue operator context while blocked' },
+    });
+    expect(continuation.statusCode).toBe(200);
+    expect(JSON.parse(continuation.payload).nextAction).toBe('RESUME_NOW');
+
+    const answer = await server.inject({
+      method: 'POST',
+      url: `/api/coordinator-v2/runs/${run.id}/gates/${run.humanGates[0].id}/answer`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { text: 'Use option A with token sk-test-secret-value' },
+    });
+    expect(answer.statusCode).toBe(200);
+
+    const logs = await server.inject({
+      method: 'GET',
+      url: `/api/coordinator-v2/runs/${run.id}/logs?tail=50`,
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(logs.statusCode).toBe(200);
+    const logsText = logs.payload;
+    expect(logsText).toContain('coordinator_v2.gate.answered');
+    expect(logsText).not.toContain('sk-test-secret-value');
+  });
+});

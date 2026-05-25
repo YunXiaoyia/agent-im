@@ -55,4 +55,16 @@ describe('Coordinator V2 CLI US1', () => {
     expect(report.artifacts.map((artifact: any) => artifact.type)).toContain('FINAL_REPORT');
     expect(report.workerSummaries).toHaveLength(3);
   });
+
+  it('answers gates from the terminal and renders blocked/conflicted state', () => {
+    const gated = JSON.parse(
+      runCli(['--question', 'CLI gate scenario', '--backend', 'mock', '--providers', 'mock', '--mock-scenario', 'gate', '--no-interactive', '--json'])
+    );
+    expect(gated.state).toBe('BLOCKED');
+    expect(gated.humanGates[0].status).toBe('OPEN');
+
+    const answer = JSON.parse(apiCli('answer', [gated.id, gated.humanGates[0].id, '--text', 'Use option A', '--json']));
+    expect(answer.gate.status).toBe('ANSWERED');
+    expect(answer.run.state).toBe('COMPLETED');
+  });
 });

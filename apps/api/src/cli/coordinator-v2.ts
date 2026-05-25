@@ -4,6 +4,7 @@ import {
   getCoordinatorRunV2Status,
   getCoordinatorRunV2Report,
   listCoordinatorRunV2Logs,
+  answerHumanGateV2,
 } from '../services/coordinator-v2/coordinator-v2-service';
 
 interface ParsedArgs {
@@ -79,6 +80,26 @@ async function main() {
           `Artifacts: ${payload.artifacts.map((artifact) => artifact.path).join(', ') || 'none'}`,
           `Workers: ${payload.workerSummaries.map((worker) => `${worker.taskId}:${worker.state}`).join(', ') || 'none'}`,
           `Risks: ${payload.residualRisks.join(', ') || 'none'}`,
+        ].join('\n');
+      });
+      break;
+    }
+    case 'answer': {
+      const runId = args.positional[0];
+      const gateId = args.positional[1];
+      const text = stringFlag(args, 'text');
+      if (!runId) throw new Error('runId is required');
+      if (!gateId) throw new Error('gateId is required');
+      if (!text) throw new Error('--text is required');
+      const result = await answerHumanGateV2(runId, gateId, { text });
+      render(args, result, (value) => {
+        const payload = value as Awaited<ReturnType<typeof answerHumanGateV2>>;
+        return [
+          `Run: ${payload.run.id}`,
+          `Gate: ${payload.gate.id}`,
+          `Gate Status: ${payload.gate.status}`,
+          `State: ${payload.run.state}`,
+          `Continuation Queued: ${payload.continuationQueued}`,
         ].join('\n');
       });
       break;

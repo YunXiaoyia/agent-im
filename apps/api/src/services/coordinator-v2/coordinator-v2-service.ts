@@ -5,6 +5,10 @@ import {
   CoordinatorRunV2DTO,
   CoordinatorRunV2State,
   CreateCoordinatorRunV2Request,
+  HumanGateV2DTO,
+  HumanGateV2RiskLevel,
+  HumanGateV2Status,
+  HumanGateV2Type,
   RunLogV2DTO,
   RunMessageV2Role,
   RunMessageV2Source,
@@ -14,9 +18,10 @@ import {
   WorkerTaskV2State,
 } from '@agent-im/shared';
 import { prisma } from '../../prisma';
+import { emitCoordinatorV2Gate, emitCoordinatorV2Log, emitCoordinatorV2Message, emitCoordinatorV2Update } from '../../websocket';
 import { createRunLogV2, listRunLogsV2 } from './coordinator-v2-logs';
 import { appendRunMessageV2 } from './coordinator-v2-messages';
-import { createCoordinatorRunV2Row, findCoordinatorRunV2Row, getCoordinatorRunV2DTO } from './coordinator-v2-repo';
+import { createCoordinatorRunV2Row, findCoordinatorRunV2Row, getCoordinatorRunV2DTO, mapHumanGateRow, HumanGateV2Row } from './coordinator-v2-repo';
 import { executionBackendRegistry } from './execution-backend';
 import { HermesExecutionBackend } from './hermes-execution-backend';
 import { MockExecutionBackend } from './mock-execution-backend';
@@ -50,6 +55,14 @@ export interface CoordinatorRunV2Report {
   residualRisks: string[];
 }
 
+export interface AnswerHumanGateV2Result {
+  run: CoordinatorRunV2DTO;
+  gate: HumanGateV2DTO;
+  continuationQueued: boolean;
+}
+
+type MockScenario = 'success' | 'backend-unavailable' | 'timeout' | 'partial-failure' | 'conflict' | 'gate';
+
 export async function createCoordinatorRunV2(input: CreateCoordinatorRunV2Request & { createdById?: string | null }): Promise<CreateCoordinatorRunV2Result> {
   const question = input.question.trim();
   if (!question) {
@@ -82,7 +95,7 @@ export async function createCoordinatorRunV2(input: CreateCoordinatorRunV2Reques
     metadata: { interactive: input.interactive !== false },
   });
 
-  await createRunLogV2({
+  const log = await createRunLogV2({
     id: `log_v2_${randomUUID()}`,
     runId: id,
     stage: 'DRAFTING_SPEC',
@@ -93,7 +106,7 @@ export async function createCoordinatorRunV2(input: CreateCoordinatorRunV2Reques
   });
 
   await generateInitialMockWorkflow(id, question, providers.primaryProvider, {
-    scenario: input.mockScenario ?? 'success',
+    scenario: (input.mockScenario ?? 'success') as MockScenario,
     timeoutMs: input.timeoutMs,
   });
   const run = await getCoordinatorRunV2DTO(id);
@@ -140,7 +153,8 @@ export async function continueCoordinatorRunV2(runId: string, input: ContinueCoo
     metadata: { interactive: input.interactive === true, nextAction },
   });
 
-  await createRunLogV2({
+  emitCoordinatorV2Message(runId, message);
+  const log = await createRunLogV2({
     id: `log_v2_${randomUUID()}`,
     runId,
     stage: row.stage,
@@ -149,7 +163,9 @@ export async function continueCoordinatorRunV2(runId: string, input: ContinueCoo
     metadata: { nextAction, round },
   });
 
+  emitCoordinatorV2Log(runId, log);
   const run = await getRequiredRun(runId);
+  emitCoordinatorV2Update(run, ['run']);
   return { run, message, continuationQueued: nextAction !== 'RESUME_NOW', nextAction };
 }
 
@@ -187,6 +203,75 @@ export async function getCoordinatorRunV2Report(runId: string): Promise<Coordina
   };
 }
 
+export async function answerHumanGateV2(runId: string, gateId: string, input: { text: string; answeredById?: string | null }): Promise<AnswerHumanGateV2Result> {
+  const text = input.text.trim();
+  if (!text) {
+    throw Object.assign(new Error('text is required'), { code: 'EMPTY_GATE_ANSWER', statusCode: 400 });
+  }
+  const row = await findCoordinatorRunV2Row(runId);
+  if (!row) {
+    throw Object.assign(new Error('Run not found'), { code: 'RUN_NOT_FOUND', statusCode: 404 });
+  }
+  if (['CANCELED', 'TIMED_OUT', 'FAILED'].includes(row.state)) {
+    throw Object.assign(new Error(`Run is terminal: ${row.state}`), { code: 'RUN_TERMINAL', statusCode: 409 });
+  }
+
+  const gateRows = await prisma.$queryRaw<HumanGateV2Row[]>`
+    SELECT * FROM human_gates_v2 WHERE id = ${gateId} AND runId = ${runId} LIMIT 1
+  `;
+  const gate = gateRows[0];
+  if (!gate) {
+    throw Object.assign(new Error('Gate not found'), { code: 'RUN_OR_GATE_NOT_FOUND', statusCode: 404 });
+  }
+  if (gate.status !== HumanGateV2Status.OPEN) {
+    throw Object.assign(new Error('Gate is not open'), { code: 'GATE_NOT_OPEN', statusCode: 409 });
+  }
+
+  await prisma.$executeRaw`
+    UPDATE human_gates_v2
+    SET status = ${HumanGateV2Status.ANSWERED}, answerText = ${text}, answeredById = ${input.answeredById ?? null},
+        answeredAt = ${new Date()}, continuationJson = ${JSON.stringify({ nextStage: 'REVIEWING', trigger: 'answer' })}, updatedAt = ${new Date()}
+    WHERE id = ${gateId}
+  `;
+
+  const message = await appendRunMessageV2({
+    id: `msg_v2_${randomUUID()}`,
+    runId,
+    role: RunMessageV2Role.USER,
+    source: RunMessageV2Source.HUMAN_GATE_ANSWER,
+    content: text,
+    round: row.currentRound,
+    metadata: { gateId },
+  });
+
+  await prisma.$executeRaw`
+    UPDATE coordinator_runs_v2
+    SET state = ${CoordinatorRunV2State.COMPLETED}, stage = ${'REVIEWING'}, conflictSummary = NULL, blockedReason = NULL, updatedAt = ${new Date()}
+    WHERE id = ${runId}
+  `;
+
+  emitCoordinatorV2Message(runId, message);
+  const log = await createRunLogV2({
+    id: `log_v2_${randomUUID()}`,
+    runId,
+    humanGateId: gateId,
+    stage: 'REVIEWING',
+    event: 'coordinator_v2.gate.answered',
+    message: 'Human gate answered and continuation triggered',
+    metadata: { gateId, continuationQueued: false },
+  });
+
+  const answeredRows = await prisma.$queryRaw<HumanGateV2Row[]>`
+    SELECT * FROM human_gates_v2 WHERE id = ${gateId} LIMIT 1
+  `;
+  const answeredGate = mapHumanGateRow(answeredRows[0]);
+  emitCoordinatorV2Log(runId, log);
+  emitCoordinatorV2Gate(runId, answeredGate);
+  const run = await getRequiredRun(runId);
+  emitCoordinatorV2Update(run, ['run', 'gate']);
+  return { run, gate: answeredGate, continuationQueued: false };
+}
+
 async function getRequiredRun(runId: string): Promise<CoordinatorRunV2DTO> {
   const run = await getCoordinatorRunV2DTO(runId);
   if (!run) {
@@ -199,7 +284,7 @@ async function generateInitialMockWorkflow(
   runId: string,
   question: string,
   provider: string,
-  options: { scenario: 'success' | 'backend-unavailable' | 'timeout'; timeoutMs?: number | null }
+  options: { scenario: MockScenario; timeoutMs?: number | null }
 ): Promise<void> {
   const backend = options.scenario === 'backend-unavailable' ? new MockExecutionBackend({ fixture: 'backend-unavailable' }) : executionBackendRegistry.get('mock');
   let parent;
@@ -217,7 +302,7 @@ async function generateInitialMockWorkflow(
   }
   await persistBackendMapping(runId, parent);
 
-  await createRunLogV2({
+  const log = await createRunLogV2({
     id: `log_v2_${randomUUID()}`,
     runId,
     backendTaskId: parent.backendTaskId,
@@ -308,15 +393,21 @@ async function generateInitialMockWorkflow(
   for (const snapshot of snapshots) {
     await persistBackendMapping(runId, snapshot);
     const workerTaskId = snapshot.backendTaskId.replace(/^mock_worker_/, '');
-    const forcedTimeout = options.scenario === 'timeout' && snapshot.role === 'WORKER' && snapshots.indexOf(snapshot) === 0;
-    const state = forcedTimeout ? transitionWorkerOnTimeout({ startedAt: new Date(Date.now() - (options.timeoutMs ?? 1) - 1), timeoutMs: options.timeoutMs ?? 1 }) || 'TIMED_OUT' : 'COMPLETED';
+    const snapshotIndex = snapshots.indexOf(snapshot);
+    const forcedTimeout = options.scenario === 'timeout' && snapshot.role === 'WORKER' && snapshotIndex === 0;
+    const forcedFailure = options.scenario === 'partial-failure' && snapshot.role === 'WORKER' && snapshotIndex === 1;
+    const state = forcedTimeout
+      ? transitionWorkerOnTimeout({ startedAt: new Date(Date.now() - (options.timeoutMs ?? 1) - 1), timeoutMs: options.timeoutMs ?? 1 }) || 'TIMED_OUT'
+      : forcedFailure
+        ? WorkerTaskV2State.FAILED
+        : 'COMPLETED';
     await prisma.$executeRaw`
       UPDATE worker_tasks_v2
       SET state = ${state}, backendStatus = ${state}, backendTaskId = ${snapshot.backendTaskId},
           backendSummary = ${snapshot.summary ?? null},
           resultSummary = ${state === 'COMPLETED' ? `Completed ${snapshot.summary || 'worker task'}` : null},
           resultJson = ${state === 'COMPLETED' ? JSON.stringify({ synthesized: true, source: 'mock-worker' }) : null},
-          failureReason = ${state === 'TIMED_OUT' ? 'Worker task timed out' : null},
+          failureReason = ${state === 'TIMED_OUT' ? 'Worker task timed out' : state === 'FAILED' ? 'Mock partial failure' : null},
           startedAt = COALESCE(startedAt, ${new Date()}),
           finishedAt = ${new Date()},
           updatedAt = ${new Date()}
@@ -335,6 +426,71 @@ async function generateInitialMockWorkflow(
   });
 
   await synthesizeFinalReport(runId, question);
+  if (options.scenario === 'conflict') {
+    await openHumanGate(runId, {
+      type: HumanGateV2Type.CONFLICT,
+      question: 'Resolve conflicting mock worker recommendations',
+      context: 'Implementation and validation summaries disagree.',
+      riskLevel: HumanGateV2RiskLevel.MEDIUM,
+    });
+    await prisma.$executeRaw`
+      UPDATE coordinator_runs_v2
+      SET state = ${CoordinatorRunV2State.CONFLICTED}, conflictSummary = ${'Implementation and validation summaries disagree.'}, updatedAt = ${new Date()}
+      WHERE id = ${runId}
+    `;
+  } else if (options.scenario === 'gate') {
+    await openHumanGate(runId, {
+      type: HumanGateV2Type.MISSING_INFO,
+      question: 'Which acceptance option should the Coordinator use?',
+      context: 'Mock scenario requires operator input before final continuation.',
+      riskLevel: HumanGateV2RiskLevel.LOW,
+      options: ['Use option A', 'Use option B'],
+    });
+    await prisma.$executeRaw`
+      UPDATE coordinator_runs_v2
+      SET state = ${CoordinatorRunV2State.BLOCKED}, blockedReason = ${'Missing operator decision'}, updatedAt = ${new Date()}
+      WHERE id = ${runId}
+    `;
+  }
+}
+
+async function openHumanGate(
+  runId: string,
+  input: { type: HumanGateV2Type; question: string; context?: string; options?: string[]; riskLevel: HumanGateV2RiskLevel }
+): Promise<void> {
+  const gateId = `gate_v2_${randomUUID()}`;
+  await prisma.$executeRaw`
+    INSERT INTO human_gates_v2 (
+      id, runId, workerTaskId, type, status, question, context, optionsJson, riskLevel, createdAt, updatedAt
+    ) VALUES (
+      ${gateId},
+      ${runId},
+      ${null},
+      ${input.type},
+      ${HumanGateV2Status.OPEN},
+      ${input.question},
+      ${input.context ?? null},
+      ${input.options ? JSON.stringify(input.options) : null},
+      ${input.riskLevel},
+      ${new Date()},
+      ${new Date()}
+    )
+  `;
+  const log = await createRunLogV2({
+    id: `log_v2_${randomUUID()}`,
+    runId,
+    humanGateId: gateId,
+    stage: 'REVIEWING',
+    level: input.type === HumanGateV2Type.CONFLICT ? 'WARN' : 'INFO',
+    event: input.type === HumanGateV2Type.CONFLICT ? 'coordinator_v2.conflict.opened' : 'coordinator_v2.gate.opened',
+    message: input.question,
+    metadata: { gateType: input.type },
+  });
+  const rows = await prisma.$queryRaw<HumanGateV2Row[]>`
+    SELECT * FROM human_gates_v2 WHERE id = ${gateId} LIMIT 1
+  `;
+  emitCoordinatorV2Log(runId, log);
+  emitCoordinatorV2Gate(runId, mapHumanGateRow(rows[0]));
 }
 
 async function markRunBlockedByBackend(runId: string, error: unknown): Promise<void> {
