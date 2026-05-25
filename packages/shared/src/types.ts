@@ -631,6 +631,312 @@ export interface WorkspaceFileEventDTO {
   createdAt: string;
 }
 
+export enum CoordinatorRunV2Stage {
+  DRAFTING_SPEC = 'DRAFTING_SPEC',
+  PLANNING = 'PLANNING',
+  DISPATCHING = 'DISPATCHING',
+  RUNNING = 'RUNNING',
+  REVIEWING = 'REVIEWING',
+}
+
+export enum CoordinatorRunV2State {
+  DRAFTING_SPEC = 'DRAFTING_SPEC',
+  PLANNING = 'PLANNING',
+  DISPATCHING = 'DISPATCHING',
+  RUNNING = 'RUNNING',
+  REVIEWING = 'REVIEWING',
+  COMPLETED = 'COMPLETED',
+  PARTIAL = 'PARTIAL',
+  BLOCKED = 'BLOCKED',
+  CONFLICTED = 'CONFLICTED',
+  CANCELED = 'CANCELED',
+  TIMED_OUT = 'TIMED_OUT',
+  FAILED = 'FAILED',
+}
+
+export enum V2FallbackState {
+  NONE = 'NONE',
+  AVAILABLE = 'AVAILABLE',
+  USED = 'USED',
+  DISALLOWED = 'DISALLOWED',
+  FAILED = 'FAILED',
+}
+
+export enum RunMessageV2Role {
+  USER = 'USER',
+  COORDINATOR = 'COORDINATOR',
+  SYSTEM = 'SYSTEM',
+}
+
+export enum RunMessageV2Source {
+  RUN_INITIAL_QUESTION = 'RUN_INITIAL_QUESTION',
+  RUN_INTERACTIVE = 'RUN_INTERACTIVE',
+  CONTINUE_COMMAND = 'CONTINUE_COMMAND',
+  HUMAN_GATE_ANSWER = 'HUMAN_GATE_ANSWER',
+  COORDINATOR_SUMMARY = 'COORDINATOR_SUMMARY',
+}
+
+export enum SddDocumentType {
+  SPEC = 'SPEC',
+  PLAN = 'PLAN',
+  TASKS = 'TASKS',
+  FINAL_REPORT = 'FINAL_REPORT',
+}
+
+export enum SddDocumentStatus {
+  DRAFT = 'DRAFT',
+  GENERATED = 'GENERATED',
+  VALIDATED = 'VALIDATED',
+  FAILED = 'FAILED',
+  SUPERSEDED = 'SUPERSEDED',
+}
+
+export enum WorkerTaskV2State {
+  PENDING = 'PENDING',
+  QUEUED = 'QUEUED',
+  RUNNING = 'RUNNING',
+  COMPLETED = 'COMPLETED',
+  FAILED = 'FAILED',
+  BLOCKED = 'BLOCKED',
+  CANCELED = 'CANCELED',
+  TIMED_OUT = 'TIMED_OUT',
+}
+
+export enum WorkerTaskV2Priority {
+  HIGH = 'HIGH',
+  NORMAL = 'NORMAL',
+  LOW = 'LOW',
+}
+
+export enum HumanGateV2Type {
+  MISSING_INFO = 'MISSING_INFO',
+  PERMISSION = 'PERMISSION',
+  BUDGET = 'BUDGET',
+  CONFLICT = 'CONFLICT',
+  HIGH_RISK = 'HIGH_RISK',
+  BACKEND_UNAVAILABLE = 'BACKEND_UNAVAILABLE',
+  PROVIDER_UNAVAILABLE = 'PROVIDER_UNAVAILABLE',
+  OTHER = 'OTHER',
+}
+
+export enum HumanGateV2Status {
+  OPEN = 'OPEN',
+  ANSWERED = 'ANSWERED',
+  CANCELED = 'CANCELED',
+  EXPIRED = 'EXPIRED',
+}
+
+export enum HumanGateV2RiskLevel {
+  LOW = 'LOW',
+  MEDIUM = 'MEDIUM',
+  HIGH = 'HIGH',
+}
+
+export type ExecutionBackendId = 'mock' | 'hermes';
+export type BackendTaskRole = 'PARENT' | 'WORKER' | 'REVIEW' | 'HUMAN_INPUT' | 'CONTINUATION';
+export type BackendTaskState =
+  | 'PENDING'
+  | 'QUEUED'
+  | 'RUNNING'
+  | 'COMPLETED'
+  | 'FAILED'
+  | 'BLOCKED'
+  | 'CANCELED'
+  | 'TIMED_OUT';
+export type RunLogV2Level = 'DEBUG' | 'INFO' | 'WARN' | 'ERROR';
+
+export interface SddDocumentDTO {
+  id: string;
+  runId: string;
+  type: SddDocumentType;
+  status: SddDocumentStatus;
+  version: number;
+  title: string;
+  summary: string | null;
+  content: string | null;
+  contentPath: string | null;
+  artifactId: string | null;
+  provenance: Record<string, unknown> | null;
+  validation: Record<string, unknown> | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkerTaskV2DTO {
+  id: string;
+  runId: string;
+  sequence: number;
+  title: string;
+  brief: string;
+  role: string;
+  assignee: string | null;
+  provider: string;
+  actualProvider: string | null;
+  fallbackUsed: boolean;
+  fallbackReason: string | null;
+  state: WorkerTaskV2State;
+  priority: WorkerTaskV2Priority;
+  dependsOn: string[];
+  backendTaskId: string | null;
+  backendStatus: BackendTaskState | null;
+  backendSummary: string | null;
+  resultSummary: string | null;
+  result: Record<string, unknown> | null;
+  blockedReason: string | null;
+  failureReason: string | null;
+  errorCode: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface HumanGateV2DTO {
+  id: string;
+  runId: string;
+  workerTaskId: string | null;
+  type: HumanGateV2Type;
+  status: HumanGateV2Status;
+  question: string;
+  context: string | null;
+  options: string[] | null;
+  riskLevel: HumanGateV2RiskLevel;
+  answerText: string | null;
+  answeredById: string | null;
+  answeredAt: string | null;
+  continuation: Record<string, unknown> | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BackendTaskMappingDTO {
+  id: string;
+  runId: string;
+  workerTaskId: string | null;
+  humanGateId: string | null;
+  backend: ExecutionBackendId;
+  backendTaskId: string;
+  role: BackendTaskRole;
+  status: BackendTaskState;
+  assignee: string | null;
+  parentBackendTaskId: string | null;
+  metadata: Record<string, unknown> | null;
+  lastSyncedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RunMessageV2DTO {
+  id: string;
+  runId: string;
+  role: RunMessageV2Role;
+  source: RunMessageV2Source;
+  content: string;
+  round: number;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+export interface RunLogV2DTO {
+  id: string;
+  runId: string;
+  workerTaskId: string | null;
+  humanGateId: string | null;
+  backendTaskId: string | null;
+  stage: CoordinatorRunV2Stage | string;
+  level: RunLogV2Level;
+  event: string;
+  provider: string | null;
+  message: string;
+  errorCode: string | null;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+export interface CoordinatorRunV2DTO {
+  id: string;
+  createdById: string | null;
+  question: string;
+  stage: CoordinatorRunV2Stage;
+  state: CoordinatorRunV2State;
+  providerList: string[];
+  primaryProvider: string;
+  fallbackAllowed: boolean;
+  fallbackState: V2FallbackState;
+  interactiveDefault: boolean;
+  currentRound: number;
+  executionBackend: ExecutionBackendId;
+  backendParentTaskId: string | null;
+  sddDocumentRoot: string | null;
+  finalReportDocumentId: string | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  blockedReason: string | null;
+  conflictSummary: string | null;
+  canceledById: string | null;
+  timeoutMs: number | null;
+  createdAt: string;
+  updatedAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  canceledAt: string | null;
+  documents: SddDocumentDTO[];
+  workerTasks: WorkerTaskV2DTO[];
+  humanGates: HumanGateV2DTO[];
+  messages: RunMessageV2DTO[];
+  backendMappings: BackendTaskMappingDTO[];
+}
+
+export interface CreateCoordinatorRunV2Request {
+  question: string;
+  providers?: string[];
+  backend?: ExecutionBackendId;
+  allowFallback?: boolean;
+  interactive?: boolean;
+  idempotencyKey?: string;
+  timeoutMs?: number;
+}
+
+export interface ContinueCoordinatorRunV2Request {
+  text: string;
+  interactive?: boolean;
+}
+
+export interface AnswerHumanGateV2Request {
+  text: string;
+}
+
+export interface CancelCoordinatorRunV2Request {
+  reason?: string;
+}
+
+export interface V2ProviderListItemDTO {
+  id: string;
+  provider: string;
+  runtime: AgentRuntimeMetadata['runtime'];
+  capabilities: AgentRuntimeCapabilities;
+  defaultModels: string[];
+  fallbackCapable: boolean;
+}
+
+export interface V2ProviderHealthDTO {
+  provider: string;
+  model: string;
+  adapterId: string;
+  available: boolean;
+  capabilities: AgentRuntimeCapabilities;
+  unavailableReason?: string;
+  redactedError?: string;
+}
+
+export interface CoordinatorV2ErrorResponse {
+  code: string;
+  message: string;
+  runId?: string;
+  taskId?: string;
+  gateId?: string;
+}
+
 export interface WorkspaceFileEntryDTO {
   path: string;
   operation: WorkspaceFileOperation | string;

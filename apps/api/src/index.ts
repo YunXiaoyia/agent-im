@@ -9,6 +9,7 @@ import { messageRoutes } from './domains/chat/message-routes';
 import { collaborationRoutes, threadCollaborationRoutes } from './domains/chat/collaboration-routes';
 import { artifactRoutes } from './domains/chat/artifact-routes';
 import { workspaceRoutes } from './domains/chat/workspace-routes';
+import { registerCoordinatorV2Routes } from './domains/coordinator-v2/routes';
 import { agentRoutes } from './domains/agents/routes';
 import { createSocketServer } from './websocket';
 import { registerDefaultAgents } from './services/agent-init';
@@ -42,6 +43,7 @@ app.register(artifactRoutes, { prefix: '/api/threads' });
 app.register(collaborationRoutes, { prefix: '/api' });
 app.register(workspaceRoutes, { prefix: '/api' });
 app.register(agentRoutes, { prefix: '/api/agents' });
+app.register(registerCoordinatorV2Routes, { prefix: '/api/coordinator-v2' });
 
 app.get('/', async () => ({
   status: 'ok',

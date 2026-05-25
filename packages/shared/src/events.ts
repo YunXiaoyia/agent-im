@@ -1,4 +1,32 @@
-import type { CollaborationTaskMetadata, CollaborationTriggerType, UserStatus } from './types';
+import type {
+  CollaborationTaskMetadata,
+  CollaborationTriggerType,
+  CoordinatorRunV2DTO,
+  HumanGateV2DTO,
+  RunLogV2DTO,
+  RunMessageV2DTO,
+  UserStatus,
+} from './types';
+
+export interface CoordinatorV2UpdatePayload {
+  run: CoordinatorRunV2DTO;
+  changed: Array<'run' | 'document' | 'task' | 'gate' | 'backend' | 'provider' | 'report'>;
+}
+
+export interface CoordinatorV2MessagePayload {
+  runId: string;
+  message: RunMessageV2DTO;
+}
+
+export interface CoordinatorV2LogPayload {
+  runId: string;
+  log: RunLogV2DTO;
+}
+
+export interface CoordinatorV2GatePayload {
+  runId: string;
+  gate: HumanGateV2DTO;
+}
 
 export interface ServerToClientEvents {
   'message:new': (message: import('./types').MessageDTO) => void;
@@ -9,6 +37,10 @@ export interface ServerToClientEvents {
   'agent:a2a': (payload: { fromAgentId: string; toAgentId: string; threadId: string; content: string }) => void;
   'invocation:update': (payload: { invocation: import('./types').AgentInvocationDTO }) => void;
   'collaboration:update': (payload: { collaboration: import('./types').CollaborationRunDTO }) => void;
+  'coordinator-v2:update': (payload: CoordinatorV2UpdatePayload) => void;
+  'coordinator-v2:message': (payload: CoordinatorV2MessagePayload) => void;
+  'coordinator-v2:log': (payload: CoordinatorV2LogPayload) => void;
+  'coordinator-v2:gate': (payload: CoordinatorV2GatePayload) => void;
   'error': (payload: { code: string; message: string }) => void;
 }
 

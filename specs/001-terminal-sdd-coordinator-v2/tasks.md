@@ -30,24 +30,24 @@
 
 **CRITICAL**: No user story work can begin until this phase is complete.
 
-- [ ] T006 Define V2 enums, DTOs, request/response contracts, run message contracts, provider usage contracts, artifact path fields, timeout fields, and error contracts in `packages/shared/src/types.ts`
-- [ ] T007 Define read-only V2 Socket.IO event payloads in `packages/shared/src/events.ts`
-- [ ] T008 Export V2 shared contracts from `packages/shared/src/index.ts`
-- [ ] T009 Add Prisma models for `CoordinatorRunV2`, `RunMessageV2`, `SddDocument`, `WorkerTaskV2`, `HumanGateV2`, `HermesBackendTaskMapping`, and `RunLogV2` in `apps/api/prisma/schema.prisma`
-- [ ] T010 Create Prisma migration for V2 tables and indexes in `apps/api/prisma/migrations/20260526000000_add_coordinator_v2/migration.sql`
-- [ ] T011 Implement V2 repository CRUD, run message persistence, and DTO mappers in `apps/api/src/services/coordinator-v2/coordinator-v2-repo.ts` and `apps/api/src/services/coordinator-v2/coordinator-v2-messages.ts`
-- [ ] T012 Implement V2 structured log redaction and persistence in `apps/api/src/services/coordinator-v2/coordinator-v2-logs.ts`
-- [ ] T013 Implement `ExecutionBackend` types and backend registry in `apps/api/src/services/coordinator-v2/execution-backend.ts`
-- [ ] T014 Implement deterministic mock execution backend with success, failure, conflict, gate, timeout, cancellation, and backend-unavailable fixtures in `apps/api/src/services/coordinator-v2/mock-execution-backend.ts`
-- [ ] T015 Implement Hermes execution backend shell/adapter skeleton, health check, status mapping, and unavailable-error normalization in `apps/api/src/services/coordinator-v2/hermes-execution-backend.ts`
-- [ ] T016 Implement SDD document creation/update helpers with durable `contentPath` and final report artifact path metadata in `apps/api/src/services/coordinator-v2/sdd-document-service.ts`
-- [ ] T017 Implement provider selection, health lookup, invoke preparation, and explicit fallback policy helpers reusing `agentRuntimeRegistry` in `apps/api/src/services/coordinator-v2/provider-policy.ts`
-- [ ] T018 Implement V2 worker provider invocation wrapper using `agentRuntimeRegistry` and redacted provider errors in `apps/api/src/services/coordinator-v2/worker-invoker.ts`
-- [ ] T019 Implement V2 timeout calculation and terminal timeout transition helpers in `apps/api/src/services/coordinator-v2/timeout-policy.ts`
-- [ ] T020 Implement V2 route validation schemas and error response helpers in `apps/api/src/domains/coordinator-v2/routes.ts`
-- [ ] T021 Register V2 API routes in `apps/api/src/index.ts`
-- [ ] T022 Add V2 event emission helpers without client control events in `apps/api/src/websocket/index.ts`
-- [ ] T023 Update V2 contract docs with interactive `v2:run`, `v2:continue`, CLI required output fields, continuation trigger semantics, and artifact path response fields in `specs/001-terminal-sdd-coordinator-v2/contracts/cli.md`
+- [X] T006 Define V2 enums, DTOs, request/response contracts, run message contracts, provider usage contracts, artifact path fields, timeout fields, and error contracts in `packages/shared/src/types.ts`
+- [X] T007 Define read-only V2 Socket.IO event payloads in `packages/shared/src/events.ts`
+- [X] T008 Export V2 shared contracts from `packages/shared/src/index.ts`
+- [X] T009 Add Prisma models for `CoordinatorRunV2`, `RunMessageV2`, `SddDocument`, `WorkerTaskV2`, `HumanGateV2`, `HermesBackendTaskMapping`, and `RunLogV2` in `apps/api/prisma/schema.prisma`
+- [X] T010 Create Prisma migration for V2 tables and indexes in `apps/api/prisma/migrations/20260526000000_add_coordinator_v2/migration.sql`
+- [X] T011 Implement V2 repository CRUD, run message persistence, and DTO mappers in `apps/api/src/services/coordinator-v2/coordinator-v2-repo.ts` and `apps/api/src/services/coordinator-v2/coordinator-v2-messages.ts`
+- [X] T012 Implement V2 structured log redaction and persistence in `apps/api/src/services/coordinator-v2/coordinator-v2-logs.ts`
+- [X] T013 Implement `ExecutionBackend` types and backend registry in `apps/api/src/services/coordinator-v2/execution-backend.ts`
+- [X] T014 Implement deterministic mock execution backend with success, failure, conflict, gate, timeout, cancellation, and backend-unavailable fixtures in `apps/api/src/services/coordinator-v2/mock-execution-backend.ts`
+- [X] T015 Implement Hermes execution backend shell/adapter skeleton, health check, status mapping, and unavailable-error normalization in `apps/api/src/services/coordinator-v2/hermes-execution-backend.ts`
+- [X] T016 Implement SDD document creation/update helpers with durable `contentPath` and final report artifact path metadata in `apps/api/src/services/coordinator-v2/sdd-document-service.ts`
+- [X] T017 Implement provider selection, health lookup, invoke preparation, and explicit fallback policy helpers reusing `agentRuntimeRegistry` in `apps/api/src/services/coordinator-v2/provider-policy.ts`
+- [X] T018 Implement V2 worker provider invocation wrapper using `agentRuntimeRegistry` and redacted provider errors in `apps/api/src/services/coordinator-v2/worker-invoker.ts`
+- [X] T019 Implement V2 timeout calculation and terminal timeout transition helpers in `apps/api/src/services/coordinator-v2/timeout-policy.ts`
+- [X] T020 Implement V2 route validation schemas and error response helpers in `apps/api/src/domains/coordinator-v2/routes.ts`
+- [X] T021 Register V2 API routes in `apps/api/src/index.ts`
+- [X] T022 Add V2 event emission helpers without client control events in `apps/api/src/websocket/index.ts`
+- [X] T023 Update V2 contract docs with interactive `v2:run`, `v2:continue`, CLI required output fields, continuation trigger semantics, and artifact path response fields in `specs/001-terminal-sdd-coordinator-v2/contracts/cli.md`
 
 **Checkpoint**: Shared contracts, database, backend abstraction, provider invoke path, timeout policy, artifact paths, and route skeletons exist and user-story implementation can begin.
 

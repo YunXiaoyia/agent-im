@@ -38,6 +38,9 @@ model User {
   createdArtifacts     Artifact[] @relation("ArtifactCreatedByUser")
   createdArtifactVersions ArtifactVersion[] @relation("ArtifactVersionCreatedByUser")
   artifactDeployments  ArtifactDeployment[] @relation("ArtifactDeploymentActor")
+  coordinatorV2RunsCreated CoordinatorRunV2[] @relation("CoordinatorRunV2CreatedBy")
+  coordinatorV2RunsCanceled CoordinatorRunV2[] @relation("CoordinatorRunV2CanceledBy")
+  humanGatesV2Answered HumanGateV2[] @relation("HumanGateV2AnsweredBy")
 
   @@map("users")
 }
@@ -475,4 +478,206 @@ model AuditLog {
   @@index([actorId, createdAt])
   @@index([threadId, createdAt])
   @@map("audit_logs")
+}
+
+model CoordinatorRunV2 {
+  id                    String   @id @default(uuid())
+  createdById           String?
+  question              String
+  stage                 String
+  state                 String
+  providerListJson      String
+  primaryProvider       String
+  fallbackAllowed       Boolean  @default(false)
+  fallbackState         String   @default("NONE")
+  interactiveDefault    Boolean  @default(true)
+  currentRound          Int      @default(1)
+  executionBackend      String   @default("mock")
+  backendParentTaskId   String?
+  sddDocumentRoot       String?
+  finalReportDocumentId String?
+  errorCode             String?
+  errorMessage          String?
+  blockedReason         String?
+  conflictSummary       String?
+  canceledById          String?
+  timeoutMs             Int?
+  startedAt             DateTime?
+  finishedAt            DateTime?
+  canceledAt            DateTime?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  createdBy       User?                       @relation("CoordinatorRunV2CreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  canceledBy      User?                       @relation("CoordinatorRunV2CanceledBy", fields: [canceledById], references: [id], onDelete: SetNull)
+  documents       SddDocument[]
+  workerTasks     WorkerTaskV2[]
+  humanGates      HumanGateV2[]
+  logs            RunLogV2[]
+  messages        RunMessageV2[]
+  backendMappings HermesBackendTaskMapping[]
+
+  @@index([state, createdAt])
+  @@index([createdById, createdAt])
+  @@index([executionBackend, backendParentTaskId])
+  @@map("coordinator_runs_v2")
+}
+
+model RunMessageV2 {
+  id           String   @id @default(uuid())
+  runId        String
+  role         String
+  source       String
+  content      String
+  round        Int      @default(1)
+  metadataJson String?
+  createdAt    DateTime @default(now())
+
+  run CoordinatorRunV2 @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId, createdAt])
+  @@map("run_messages_v2")
+}
+
+model SddDocument {
+  id             String   @id @default(uuid())
+  runId          String
+  type           String
+  status         String
+  version        Int
+  title          String
+  summary        String?
+  content        String?
+  contentPath    String?
+  artifactId     String?
+  provenanceJson String?
+  validationJson String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  run CoordinatorRunV2 @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, type, version])
+  @@index([runId, type, status])
+  @@map("sdd_documents")
+}
+
+model WorkerTaskV2 {
+  id              String   @id @default(uuid())
+  runId           String
+  sequence        Int
+  title           String
+  brief           String
+  role            String
+  assignee        String?
+  provider        String
+  actualProvider  String?
+  fallbackUsed    Boolean  @default(false)
+  fallbackReason  String?
+  state           String
+  priority        String   @default("NORMAL")
+  dependsOnJson   String?
+  backendTaskId   String?
+  backendStatus   String?
+  backendSummary  String?
+  resultSummary   String?
+  resultJson      String?
+  blockedReason   String?
+  failureReason   String?
+  errorCode       String?
+  startedAt       DateTime?
+  finishedAt      DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  run             CoordinatorRunV2           @relation(fields: [runId], references: [id], onDelete: Cascade)
+  humanGates      HumanGateV2[]
+  backendMappings HermesBackendTaskMapping[]
+  logs            RunLogV2[]
+
+  @@unique([runId, sequence])
+  @@index([runId, state, createdAt])
+  @@index([backendTaskId])
+  @@map("worker_tasks_v2")
+}
+
+model HumanGateV2 {
+  id               String   @id @default(uuid())
+  runId            String
+  workerTaskId     String?
+  type             String
+  status           String   @default("OPEN")
+  question         String
+  context          String?
+  optionsJson      String?
+  riskLevel        String   @default("LOW")
+  answerText       String?
+  answeredById     String?
+  answeredAt       DateTime?
+  continuationJson String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  run             CoordinatorRunV2           @relation(fields: [runId], references: [id], onDelete: Cascade)
+  workerTask      WorkerTaskV2?              @relation(fields: [workerTaskId], references: [id], onDelete: SetNull)
+  answeredBy      User?                      @relation("HumanGateV2AnsweredBy", fields: [answeredById], references: [id], onDelete: SetNull)
+  backendMappings HermesBackendTaskMapping[]
+  logs            RunLogV2[]
+
+  @@index([runId, status, createdAt])
+  @@index([workerTaskId])
+  @@map("human_gates_v2")
+}
+
+model HermesBackendTaskMapping {
+  id                  String   @id @default(uuid())
+  runId               String
+  workerTaskId        String?
+  humanGateId         String?
+  backend             String
+  backendTaskId       String
+  role                String
+  status              String
+  assignee            String?
+  parentBackendTaskId String?
+  metadataJson        String?
+  lastSyncedAt        DateTime?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  run        CoordinatorRunV2 @relation(fields: [runId], references: [id], onDelete: Cascade)
+  workerTask WorkerTaskV2?    @relation(fields: [workerTaskId], references: [id], onDelete: SetNull)
+  humanGate  HumanGateV2?     @relation(fields: [humanGateId], references: [id], onDelete: SetNull)
+
+  @@unique([backend, backendTaskId])
+  @@index([runId, role, createdAt])
+  @@index([workerTaskId])
+  @@index([humanGateId])
+  @@map("hermes_backend_task_mappings")
+}
+
+model RunLogV2 {
+  id            String   @id @default(uuid())
+  runId         String
+  workerTaskId  String?
+  humanGateId   String?
+  backendTaskId String?
+  stage         String
+  level         String
+  event         String
+  provider      String?
+  message       String
+  errorCode     String?
+  metadataJson  String?
+  createdAt     DateTime @default(now())
+
+  run        CoordinatorRunV2 @relation(fields: [runId], references: [id], onDelete: Cascade)
+  workerTask WorkerTaskV2?    @relation(fields: [workerTaskId], references: [id], onDelete: SetNull)
+  humanGate  HumanGateV2?     @relation(fields: [humanGateId], references: [id], onDelete: SetNull)
+
+  @@index([runId, createdAt])
+  @@index([runId, level, createdAt])
+  @@index([workerTaskId])
+  @@index([humanGateId])
+  @@map("run_logs_v2")
 }
