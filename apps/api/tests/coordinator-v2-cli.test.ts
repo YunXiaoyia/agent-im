@@ -34,7 +34,7 @@ describe('Coordinator V2 CLI US1', () => {
     expect(created.errorCode).toBeNull();
     expect(created.blockedReason).toBeNull();
     expect(created.conflictSummary).toBeNull();
-    expect(created.finalReportDocumentId).toBeNull();
+    expect(created.finalReportDocumentId).toBeTruthy();
 
     const continued = JSON.parse(apiCli('continue', [created.id, '--text', 'CLI continuation', '--json']));
     expect(continued.run.id).toBe(created.id);
@@ -48,5 +48,11 @@ describe('Coordinator V2 CLI US1', () => {
     const logs = JSON.parse(apiCli('logs', [created.id, '--tail', '20', '--json']));
     expect(logs.runId).toBe(created.id);
     expect(logs.logs.every((log: any) => log.createdAt && log.event && log.message)).toBe(true);
+
+    const report = JSON.parse(apiCli('report', [created.id, '--json']));
+    expect(report.runId).toBe(created.id);
+    expect(report.finalReport.contentPath).toContain('final-report.md');
+    expect(report.artifacts.map((artifact: any) => artifact.type)).toContain('FINAL_REPORT');
+    expect(report.workerSummaries).toHaveLength(3);
   });
 });

@@ -9,6 +9,7 @@ import {
   RunMessageV2Role,
   RunMessageV2Source,
   SddDocumentType,
+  SddDocumentStatus,
   WorkerTaskV2Priority,
   WorkerTaskV2State,
 } from '@agent-im/shared';
@@ -19,8 +20,9 @@ import { createCoordinatorRunV2Row, findCoordinatorRunV2Row, getCoordinatorRunV2
 import { executionBackendRegistry } from './execution-backend';
 import { HermesExecutionBackend } from './hermes-execution-backend';
 import { MockExecutionBackend } from './mock-execution-backend';
-import { buildSddDocumentRoot, createSddDocument } from './sdd-document-service';
-import { selectCoordinatorV2Providers } from './provider-policy';
+import { buildFinalReportArtifactMetadata, buildSddDocumentRoot, createSddDocument } from './sdd-document-service';
+import { recordProviderUsageMetadata, selectCoordinatorV2Providers } from './provider-policy';
+import { transitionWorkerOnTimeout } from './timeout-policy';
 
 executionBackendRegistry.register(new MockExecutionBackend());
 executionBackendRegistry.register(new HermesExecutionBackend());
@@ -35,6 +37,17 @@ export interface ContinueCoordinatorRunV2Result {
   message: Awaited<ReturnType<typeof appendRunMessageV2>>;
   continuationQueued: boolean;
   nextAction: 'RESUME_NOW' | 'QUEUED_FOR_CHECKPOINT' | 'NEW_CONTINUATION_ROUND';
+}
+
+export interface CoordinatorRunV2Report {
+  runId: string;
+  state: CoordinatorRunV2DTO['state'];
+  finalReport: CoordinatorRunV2DTO['documents'][number] | null;
+  artifacts: Array<{ path: string; type: string }>;
+  workerSummaries: Array<{ taskId: string; title: string; state: string; resultSummary: string | null }>;
+  failures: Array<{ taskId: string; reason: string | null }>;
+  providerUsage: Array<Record<string, unknown>>;
+  residualRisks: string[];
 }
 
 export async function createCoordinatorRunV2(input: CreateCoordinatorRunV2Request & { createdById?: string | null }): Promise<CreateCoordinatorRunV2Result> {
@@ -79,7 +92,10 @@ export async function createCoordinatorRunV2(input: CreateCoordinatorRunV2Reques
     metadata: { backend: input.backend ?? 'mock', providers: providers.requestedProviders },
   });
 
-  await generateInitialMockWorkflow(id, question, providers.primaryProvider);
+  await generateInitialMockWorkflow(id, question, providers.primaryProvider, {
+    scenario: input.mockScenario ?? 'success',
+    timeoutMs: input.timeoutMs,
+  });
   const run = await getCoordinatorRunV2DTO(id);
   if (!run) {
     throw new Error('Coordinator V2 run was not persisted');
@@ -149,6 +165,28 @@ export async function listCoordinatorRunV2Logs(runId: string, options: { tail?: 
   return listRunLogsV2(runId, options);
 }
 
+export async function getCoordinatorRunV2Report(runId: string): Promise<CoordinatorRunV2Report> {
+  const run = await getRequiredRun(runId);
+  const finalReport = run.documents.find((document) => document.type === SddDocumentType.FINAL_REPORT) ?? null;
+  return {
+    runId: run.id,
+    state: run.state,
+    finalReport,
+    artifacts: run.documents.filter((document) => document.contentPath).map((document) => ({ path: document.contentPath!, type: document.type })),
+    workerSummaries: run.workerTasks.map((task) => ({
+      taskId: task.id,
+      title: task.title,
+      state: task.state,
+      resultSummary: task.resultSummary,
+    })),
+    failures: run.workerTasks
+      .filter((task) => ['FAILED', 'BLOCKED', 'TIMED_OUT'].includes(task.state))
+      .map((task) => ({ taskId: task.id, reason: task.failureReason || task.blockedReason || task.errorCode })),
+    providerUsage: run.workerTasks.map((task) => recordProviderUsageMetadata(task.provider, task.actualProvider || task.provider, task.fallbackUsed, task.fallbackReason || undefined)),
+    residualRisks: run.state === 'COMPLETED' ? [] : ['Run contains unfinished or failed work'],
+  };
+}
+
 async function getRequiredRun(runId: string): Promise<CoordinatorRunV2DTO> {
   const run = await getCoordinatorRunV2DTO(runId);
   if (!run) {
@@ -157,15 +195,26 @@ async function getRequiredRun(runId: string): Promise<CoordinatorRunV2DTO> {
   return run;
 }
 
-async function generateInitialMockWorkflow(runId: string, question: string, provider: string): Promise<void> {
-  const backend = executionBackendRegistry.get('mock');
-  const parent = await backend.createParentTask({
-    runId,
-    title: 'Coordinator V2 SDD parent task',
-    body: question,
-    provider,
-    metadata: { runId },
-  });
+async function generateInitialMockWorkflow(
+  runId: string,
+  question: string,
+  provider: string,
+  options: { scenario: 'success' | 'backend-unavailable' | 'timeout'; timeoutMs?: number | null }
+): Promise<void> {
+  const backend = options.scenario === 'backend-unavailable' ? new MockExecutionBackend({ fixture: 'backend-unavailable' }) : executionBackendRegistry.get('mock');
+  let parent;
+  try {
+    parent = await backend.createParentTask({
+      runId,
+      title: 'Coordinator V2 SDD parent task',
+      body: question,
+      provider,
+      metadata: { runId },
+    });
+  } catch (error) {
+    await markRunBlockedByBackend(runId, error);
+    return;
+  }
   await persistBackendMapping(runId, parent);
 
   await createRunLogV2({
@@ -259,13 +308,97 @@ async function generateInitialMockWorkflow(runId: string, question: string, prov
   for (const snapshot of snapshots) {
     await persistBackendMapping(runId, snapshot);
     const workerTaskId = snapshot.backendTaskId.replace(/^mock_worker_/, '');
+    const forcedTimeout = options.scenario === 'timeout' && snapshot.role === 'WORKER' && snapshots.indexOf(snapshot) === 0;
+    const state = forcedTimeout ? transitionWorkerOnTimeout({ startedAt: new Date(Date.now() - (options.timeoutMs ?? 1) - 1), timeoutMs: options.timeoutMs ?? 1 }) || 'TIMED_OUT' : 'COMPLETED';
     await prisma.$executeRaw`
       UPDATE worker_tasks_v2
-      SET state = ${snapshot.state}, backendStatus = ${snapshot.state}, backendTaskId = ${snapshot.backendTaskId},
-          backendSummary = ${snapshot.summary ?? null}, startedAt = COALESCE(startedAt, ${new Date()}), updatedAt = ${new Date()}
+      SET state = ${state}, backendStatus = ${state}, backendTaskId = ${snapshot.backendTaskId},
+          backendSummary = ${snapshot.summary ?? null},
+          resultSummary = ${state === 'COMPLETED' ? `Completed ${snapshot.summary || 'worker task'}` : null},
+          resultJson = ${state === 'COMPLETED' ? JSON.stringify({ synthesized: true, source: 'mock-worker' }) : null},
+          failureReason = ${state === 'TIMED_OUT' ? 'Worker task timed out' : null},
+          startedAt = COALESCE(startedAt, ${new Date()}),
+          finishedAt = ${new Date()},
+          updatedAt = ${new Date()}
       WHERE id = ${workerTaskId}
     `;
   }
+
+  await createRunLogV2({
+    id: `log_v2_${randomUUID()}`,
+    runId,
+    stage: 'DISPATCHING',
+    event: 'coordinator_v2.workers.dispatched_parallel',
+    provider,
+    message: 'Independent worker tasks dispatched through backend',
+    metadata: { taskCount: snapshots.length, validationWorker: workerRows.find((worker) => worker.role === 'validation')?.assignee },
+  });
+
+  await synthesizeFinalReport(runId, question);
+}
+
+async function markRunBlockedByBackend(runId: string, error: unknown): Promise<void> {
+  const message = error instanceof Error ? error.message : String(error);
+  await prisma.$executeRaw`
+    UPDATE coordinator_runs_v2
+    SET state = ${CoordinatorRunV2State.BLOCKED}, blockedReason = ${message}, errorCode = ${'BACKEND_UNAVAILABLE'}, errorMessage = ${message}, updatedAt = ${new Date()}
+    WHERE id = ${runId}
+  `;
+  await createRunLogV2({
+    id: `log_v2_${randomUUID()}`,
+    runId,
+    stage: 'DISPATCHING',
+    level: 'ERROR',
+    event: 'coordinator_v2.backend.unavailable',
+    message,
+    errorCode: 'BACKEND_UNAVAILABLE',
+  });
+}
+
+async function synthesizeFinalReport(runId: string, question: string): Promise<void> {
+  const workers = await prisma.$queryRaw<Array<{ id: string; title: string; state: string; resultSummary: string | null; failureReason: string | null }>>`
+    SELECT id, title, state, resultSummary, failureReason FROM worker_tasks_v2 WHERE runId = ${runId} ORDER BY sequence ASC
+  `;
+  const completed = workers.filter((worker) => worker.state === 'COMPLETED');
+  const failed = workers.filter((worker) => ['FAILED', 'BLOCKED', 'TIMED_OUT'].includes(worker.state));
+  const runState = failed.length > 0 ? CoordinatorRunV2State.PARTIAL : CoordinatorRunV2State.COMPLETED;
+  const reportBody = [
+    '# Final Report',
+    '',
+    `Question: ${question}`,
+    '',
+    `Status: ${runState}`,
+    '',
+    'Coordinator synthesis:',
+    ...completed.map((worker) => `- ${worker.title}: ${worker.resultSummary || 'completed'}`),
+    failed.length > 0 ? 'Residual risks:' : 'Residual risks: none',
+    ...failed.map((worker) => `- ${worker.title}: ${worker.failureReason || worker.state}`),
+  ].join('\n');
+  const report = await createSddDocument({
+    id: `doc_v2_${randomUUID()}`,
+    runId,
+    type: SddDocumentType.FINAL_REPORT,
+    title: 'V2 Final Report',
+    summary: `Coordinator synthesized ${completed.length} completed worker result(s)`,
+    content: reportBody,
+    status: SddDocumentStatus.VALIDATED,
+    provenance: { synthesis: true, rawWorkerOutputConcatenated: false },
+  });
+  const artifactMetadata = buildFinalReportArtifactMetadata(runId, report.id, report.contentPath || '');
+  await prisma.$executeRaw`
+    UPDATE coordinator_runs_v2
+    SET state = ${runState}, stage = ${'REVIEWING'}, finalReportDocumentId = ${report.id},
+        finishedAt = ${new Date()}, updatedAt = ${new Date()}
+    WHERE id = ${runId}
+  `;
+  await createRunLogV2({
+    id: `log_v2_${randomUUID()}`,
+    runId,
+    stage: 'REVIEWING',
+    event: 'coordinator_v2.final_report.synthesized',
+    message: 'Coordinator synthesized final report',
+    metadata: artifactMetadata,
+  });
 }
 
 async function persistBackendMapping(runId: string, snapshot: { backend: string; backendTaskId: string; role: string; state: string; assignee?: string; parentBackendTaskId?: string }): Promise<BackendTaskMappingDTO | null> {

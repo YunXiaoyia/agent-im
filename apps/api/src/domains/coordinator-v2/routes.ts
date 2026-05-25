@@ -6,6 +6,7 @@ import {
   continueCoordinatorRunV2,
   createCoordinatorRunV2,
   getCoordinatorRunV2Status,
+  getCoordinatorRunV2Report,
   listCoordinatorRunV2Logs,
 } from '../../services/coordinator-v2/coordinator-v2-service';
 
@@ -71,6 +72,15 @@ export async function registerCoordinatorV2Routes(app: FastifyInstance) {
     }
   });
 
+  app.get('/runs/:runId/report', { preHandler: [(app as any).authenticate] }, async (request, reply) => {
+    try {
+      const { runId } = request.params as { runId: string };
+      return reply.send({ report: await getCoordinatorRunV2Report(runId) });
+    } catch (error) {
+      return sendUnknownCoordinatorV2Error(reply, error);
+    }
+  });
+
   app.get('/providers', { preHandler: [(app as any).authenticate] }, async () => ({
     providers: listCoordinatorV2Providers(),
   }));
@@ -90,6 +100,7 @@ const createRunSchema = z.object({
   interactive: z.boolean().optional(),
   idempotencyKey: z.string().min(1).optional(),
   timeoutMs: z.number().int().positive().optional(),
+  mockScenario: z.enum(['success', 'backend-unavailable', 'timeout']).optional(),
 });
 
 const continueRunSchema = z.object({

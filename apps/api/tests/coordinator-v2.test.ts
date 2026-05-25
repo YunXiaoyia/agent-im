@@ -39,8 +39,8 @@ describe('Coordinator V2 API US1 mock run flow', () => {
     expect(create.statusCode).toBe(201);
     const created = JSON.parse(create.payload);
     expect(created.run.id).toMatch(/^run_v2_/);
-    expect(created.run.stage).toBe('DRAFTING_SPEC');
-    expect(created.run.state).toBe('DRAFTING_SPEC');
+    expect(created.run.stage).toBe('REVIEWING');
+    expect(created.run.state).toBe('COMPLETED');
     expect(created.run.providerList).toEqual(['mock']);
     expect(created.run.sddDocumentRoot).toContain(created.run.id);
     expect(created.run.documents.map((doc: any) => doc.type)).toEqual(expect.arrayContaining(['SPEC', 'PLAN', 'TASKS']));
@@ -70,7 +70,8 @@ describe('Coordinator V2 API US1 mock run flow', () => {
     expect(status.statusCode).toBe(200);
     const statusBody = JSON.parse(status.payload);
     expect(statusBody.run.messages.map((message: any) => message.source)).toContain('CONTINUE_COMMAND');
-    expect(statusBody.run.workerTasks.map((task: any) => task.state)).toEqual(expect.arrayContaining(['RUNNING', 'QUEUED']));
+    expect(statusBody.run.workerTasks.every((task: any) => task.state === 'COMPLETED')).toBe(true);
+    expect(statusBody.run.finalReportDocumentId).toBeTruthy();
 
     const logs = await server.inject({
       method: 'GET',
@@ -92,5 +93,92 @@ describe('Coordinator V2 API US1 mock run flow', () => {
       payload: { question: 'auth required' },
     });
     expect(res.statusCode).toBe(401);
+  });
+});
+
+describe('Coordinator V2 US2 parallel worker execution and report synthesis', () => {
+  let token: string;
+
+  beforeAll(async () => {
+    token = await registerAndLogin(`coord_v2_us2_${Date.now()}`);
+  });
+
+  it('dispatches flat independent workers, uses separate validation worker, and synthesizes a final report', async () => {
+    const create = await server.inject({
+      method: 'POST',
+      url: '/api/coordinator-v2/runs',
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        question: 'Plan three independent mock tasks and validate them',
+        backend: 'mock',
+        providers: ['mock'],
+        interactive: false,
+        mockScenario: 'success',
+      },
+    });
+    expect(create.statusCode).toBe(201);
+    const run = JSON.parse(create.payload).run;
+    expect(run.workerTasks).toHaveLength(3);
+    expect(run.workerTasks.every((task: any) => task.backendTaskId)).toBe(true);
+    expect(new Set(run.workerTasks.map((task: any) => task.assignee)).size).toBe(3);
+    const validation = run.workerTasks.find((task: any) => task.role === 'validation');
+    const implementation = run.workerTasks.find((task: any) => task.role === 'implementation');
+    expect(validation.assignee).not.toBe(implementation.assignee);
+    expect(run.workerTasks.every((task: any) => task.resultSummary)).toBe(true);
+    expect(run.finalReportDocumentId).toBeTruthy();
+    const finalReport = run.documents.find((document: any) => document.type === 'FINAL_REPORT');
+    expect(finalReport.content).toContain('Coordinator synthesis');
+    expect(finalReport.provenance.rawWorkerOutputConcatenated).toBe(false);
+
+    const report = await server.inject({
+      method: 'GET',
+      url: `/api/coordinator-v2/runs/${run.id}/report`,
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(report.statusCode).toBe(200);
+    const reportBody = JSON.parse(report.payload).report;
+    expect(reportBody.artifacts.map((artifact: any) => artifact.type)).toContain('FINAL_REPORT');
+    expect(reportBody.workerSummaries).toHaveLength(3);
+  });
+
+  it('converts backend unavailability into a visible blocked run', async () => {
+    const create = await server.inject({
+      method: 'POST',
+      url: '/api/coordinator-v2/runs',
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        question: 'Backend unavailable fixture',
+        backend: 'mock',
+        providers: ['mock'],
+        interactive: false,
+        mockScenario: 'backend-unavailable',
+      },
+    });
+    expect(create.statusCode).toBe(201);
+    const run = JSON.parse(create.payload).run;
+    expect(run.state).toBe('BLOCKED');
+    expect(run.errorCode).toBe('BACKEND_UNAVAILABLE');
+    expect(run.blockedReason).toContain('unavailable');
+  });
+
+  it('marks timed-out worker tasks and keeps a partial synthesized report', async () => {
+    const create = await server.inject({
+      method: 'POST',
+      url: '/api/coordinator-v2/runs',
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        question: 'Timeout fixture',
+        backend: 'mock',
+        providers: ['mock'],
+        interactive: false,
+        timeoutMs: 1,
+        mockScenario: 'timeout',
+      },
+    });
+    expect(create.statusCode).toBe(201);
+    const run = JSON.parse(create.payload).run;
+    expect(run.state).toBe('PARTIAL');
+    expect(run.workerTasks.map((task: any) => task.state)).toContain('TIMED_OUT');
+    expect(run.finalReportDocumentId).toBeTruthy();
   });
 });

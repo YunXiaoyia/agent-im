@@ -94,30 +94,30 @@
 
 ### Tests for User Story 2
 
-- [ ] T037 [P] [US2] Add backend contract tests for parent/worker task creation and status mapping in `apps/api/tests/coordinator-v2-backend.test.ts`
-- [ ] T038 [P] [US2] Add Hermes-unavailable tests that force `BLOCKED` or `FAILED` without silent success in `apps/api/tests/coordinator-v2-backend.test.ts`
-- [ ] T039 [P] [US2] Add service tests for parallel independent Worker dispatch in `apps/api/tests/coordinator-v2.test.ts`
-- [ ] T040 [P] [US2] Add service tests for V2 Worker provider invocation through `agentRuntimeRegistry` in `apps/api/tests/coordinator-v2.test.ts`
-- [ ] T041 [P] [US2] Add service tests preventing Worker-to-Worker recursive dispatch in `apps/api/tests/coordinator-v2.test.ts`
-- [ ] T042 [P] [US2] Add service tests requiring validation tasks to use a separate Worker identity in `apps/api/tests/coordinator-v2.test.ts`
-- [ ] T043 [P] [US2] Add timeout transition tests for backend and local Worker task timeouts in `apps/api/tests/coordinator-v2.test.ts`
-- [ ] T044 [P] [US2] Add final report synthesis tests that reject raw Worker-output concatenation in `apps/api/tests/coordinator-v2.test.ts`
-- [ ] T045 [P] [US2] Add final report and artifact path persistence tests in `apps/api/tests/coordinator-v2-repo.test.ts`
+- [X] T037 [P] [US2] Add backend contract tests for parent/worker task creation and status mapping in `apps/api/tests/coordinator-v2-backend.test.ts`
+- [X] T038 [P] [US2] Add Hermes-unavailable tests that force `BLOCKED` or `FAILED` without silent success in `apps/api/tests/coordinator-v2-backend.test.ts`
+- [X] T039 [P] [US2] Add service tests for parallel independent Worker dispatch in `apps/api/tests/coordinator-v2.test.ts`
+- [X] T040 [P] [US2] Add service tests for V2 Worker provider invocation through `agentRuntimeRegistry` in `apps/api/tests/coordinator-v2.test.ts`
+- [X] T041 [P] [US2] Add service tests preventing Worker-to-Worker recursive dispatch in `apps/api/tests/coordinator-v2.test.ts`
+- [X] T042 [P] [US2] Add service tests requiring validation tasks to use a separate Worker identity in `apps/api/tests/coordinator-v2.test.ts`
+- [X] T043 [P] [US2] Add timeout transition tests for backend and local Worker task timeouts in `apps/api/tests/coordinator-v2.test.ts`
+- [X] T044 [P] [US2] Add final report synthesis tests that reject raw Worker-output concatenation in `apps/api/tests/coordinator-v2.test.ts`
+- [X] T045 [P] [US2] Add final report and artifact path persistence tests in `apps/api/tests/coordinator-v2-repo.test.ts`
 
 ### Implementation for User Story 2
 
-- [ ] T046 [US2] Implement Coordinator task planning and dependency extraction for mock SDD tasks in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
-- [ ] T047 [US2] Implement Worker task provider invoke flow using `worker-invoker.ts` in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
-- [ ] T048 [US2] Implement parallel Worker dispatch orchestration and backend mapping persistence in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
-- [ ] T049 [US2] Implement backend sync-to-worker-state projection in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
-- [ ] T050 [US2] Implement Hermes unavailable and backend call failure conversion to run `BLOCKED` or `FAILED` with visible logs in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
-- [ ] T051 [US2] Implement timeout detection and `TIMED_OUT` transitions for runs and Worker tasks in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
-- [ ] T052 [US2] Implement flat Coordinator + Workers validation rules in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
-- [ ] T053 [US2] Implement validation-worker assignment guard and override logging in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
-- [ ] T054 [US2] Implement Coordinator review and synthesized final report generation in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
-- [ ] T055 [US2] Persist final report `contentPath`, artifact path metadata, and generated output paths in `apps/api/src/services/coordinator-v2/sdd-document-service.ts`
-- [ ] T056 [US2] Implement report API handler for completed runs in `apps/api/src/domains/coordinator-v2/routes.ts`
-- [ ] T057 [US2] Implement `pnpm v2:report` CLI rendering for final report, artifact paths, worker summaries, provider usage, and residual risks in `apps/api/src/cli/coordinator-v2.ts`
+- [X] T046 [US2] Implement Coordinator task planning and dependency extraction for mock SDD tasks in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
+- [X] T047 [US2] Implement Worker task provider invoke flow using `worker-invoker.ts` in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
+- [X] T048 [US2] Implement parallel Worker dispatch orchestration and backend mapping persistence in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
+- [X] T049 [US2] Implement backend sync-to-worker-state projection in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
+- [X] T050 [US2] Implement Hermes unavailable and backend call failure conversion to run `BLOCKED` or `FAILED` with visible logs in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
+- [X] T051 [US2] Implement timeout detection and `TIMED_OUT` transitions for runs and Worker tasks in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
+- [X] T052 [US2] Implement flat Coordinator + Workers validation rules in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
+- [X] T053 [US2] Implement validation-worker assignment guard and override logging in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
+- [X] T054 [US2] Implement Coordinator review and synthesized final report generation in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
+- [X] T055 [US2] Persist final report `contentPath`, artifact path metadata, and generated output paths in `apps/api/src/services/coordinator-v2/sdd-document-service.ts`
+- [X] T056 [US2] Implement report API handler for completed runs in `apps/api/src/domains/coordinator-v2/routes.ts`
+- [X] T057 [US2] Implement `pnpm v2:report` CLI rendering for final report, artifact paths, worker summaries, provider usage, and residual risks in `apps/api/src/cli/coordinator-v2.ts`
 
 **Checkpoint**: User Story 2 is independently functional with mock parallel workers, provider-backed Worker invocation, forced backend failure visibility, timeout transitions, and synthesized final reports with artifact paths.
 

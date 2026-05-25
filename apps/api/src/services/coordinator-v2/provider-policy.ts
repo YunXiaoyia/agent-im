@@ -98,3 +98,13 @@ export function assertExplicitFallbackPolicy(selection: ProviderSelection, actua
   }
   return V2FallbackState.USED;
 }
+
+export function recordProviderUsageMetadata(provider: string, actualProvider: string, fallbackUsed: boolean, fallbackReason?: string) {
+  return {
+    requestedProvider: provider,
+    actualProvider,
+    fallbackUsed,
+    fallbackReason: fallbackReason || null,
+    recordedAt: new Date().toISOString(),
+  };
+}

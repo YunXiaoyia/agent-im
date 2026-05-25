@@ -14,10 +14,12 @@ describe('Coordinator V2 repository persistence', () => {
 
     const status = await getCoordinatorRunV2Status(run.id);
     expect(status.id).toBe(run.id);
-    expect(status.documents).toHaveLength(3);
+    expect(status.documents).toHaveLength(4);
     expect(status.documents.every((document) => document.contentPath?.startsWith(`artifacts/coordinator-v2/${run.id}`))).toBe(true);
+    expect(status.documents.find((document) => document.type === 'FINAL_REPORT')?.contentPath).toContain('final-report.md');
     expect(status.workerTasks).toHaveLength(3);
     expect(status.backendMappings.length).toBeGreaterThanOrEqual(4);
+    expect(status.finalReportDocumentId).toBeTruthy();
 
     const messages = await listRunMessagesV2(run.id);
     expect(messages).toHaveLength(1);

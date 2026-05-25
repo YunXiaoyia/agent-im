@@ -2,6 +2,7 @@ import {
   continueCoordinatorRunV2,
   createCoordinatorRunV2,
   getCoordinatorRunV2Status,
+  getCoordinatorRunV2Report,
   listCoordinatorRunV2Logs,
 } from '../services/coordinator-v2/coordinator-v2-service';
 
@@ -25,6 +26,7 @@ async function main() {
         allowFallback: booleanFlag(args, 'allow-fallback'),
         interactive: !booleanFlag(args, 'no-interactive'),
         timeoutMs: numberFlag(args, 'timeout-ms'),
+        mockScenario: stringFlag(args, 'mock-scenario') as any,
       });
       render(args, result.run, renderStatus);
       break;
@@ -61,6 +63,23 @@ async function main() {
       render(args, { runId, logs }, (value) => {
         const payload = value as { runId: string; logs: Awaited<ReturnType<typeof listCoordinatorRunV2Logs>> };
         return [`Run: ${payload.runId}`, ...payload.logs.map((log) => `${log.createdAt} ${log.level} ${log.event} ${log.message}`)].join('\n');
+      });
+      break;
+    }
+    case 'report': {
+      const runId = args.positional[0];
+      if (!runId) throw new Error('runId is required');
+      const report = await getCoordinatorRunV2Report(runId);
+      render(args, report, (value) => {
+        const payload = value as Awaited<ReturnType<typeof getCoordinatorRunV2Report>>;
+        return [
+          `Run: ${payload.runId}`,
+          `State: ${payload.state}`,
+          `Final Report: ${payload.finalReport?.contentPath || 'none'}`,
+          `Artifacts: ${payload.artifacts.map((artifact) => artifact.path).join(', ') || 'none'}`,
+          `Workers: ${payload.workerSummaries.map((worker) => `${worker.taskId}:${worker.state}`).join(', ') || 'none'}`,
+          `Risks: ${payload.residualRisks.join(', ') || 'none'}`,
+        ].join('\n');
       });
       break;
     }
