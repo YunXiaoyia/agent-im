@@ -15,7 +15,7 @@
 **Purpose**: Prepare package scripts, directories, and test fixtures required by all V2 stories.
 
 - [ ] T001 Create V2 source directories in `apps/api/src/domains/coordinator-v2/`, `apps/api/src/cli/`, and `apps/api/src/services/coordinator-v2/`
-- [ ] T002 Add root `v2:run`, `v2:status`, `v2:logs`, `v2:answer`, `v2:cancel`, `v2:report`, `v2:providers`, and `v2:provider-health` scripts in `package.json`
+- [ ] T002 Add root `v2:run`, `v2:continue`, `v2:status`, `v2:logs`, `v2:answer`, `v2:cancel`, `v2:report`, `v2:providers`, and `v2:provider-health` scripts in `package.json`
 - [ ] T003 Add matching API package CLI scripts that call `tsx src/cli/coordinator-v2.ts` in `apps/api/package.json`
 - [ ] T004 [P] Create mock V2 test fixture helpers in `apps/api/tests/helpers/coordinatorV2Harness.ts`
 - [ ] T005 [P] Create V2 contract test fixture data in `apps/api/tests/fixtures/coordinator-v2.ts`
@@ -30,12 +30,12 @@
 
 **CRITICAL**: No user story work can begin until this phase is complete.
 
-- [ ] T006 Define V2 enums, DTOs, request/response contracts, provider usage contracts, artifact path fields, timeout fields, and error contracts in `packages/shared/src/types.ts`
+- [ ] T006 Define V2 enums, DTOs, request/response contracts, run message contracts, provider usage contracts, artifact path fields, timeout fields, and error contracts in `packages/shared/src/types.ts`
 - [ ] T007 Define read-only V2 Socket.IO event payloads in `packages/shared/src/events.ts`
 - [ ] T008 Export V2 shared contracts from `packages/shared/src/index.ts`
-- [ ] T009 Add Prisma models for `CoordinatorRunV2`, `SddDocument`, `WorkerTaskV2`, `HumanGateV2`, `HermesBackendTaskMapping`, and `RunLogV2` in `apps/api/prisma/schema.prisma`
+- [ ] T009 Add Prisma models for `CoordinatorRunV2`, `RunMessageV2`, `SddDocument`, `WorkerTaskV2`, `HumanGateV2`, `HermesBackendTaskMapping`, and `RunLogV2` in `apps/api/prisma/schema.prisma`
 - [ ] T010 Create Prisma migration for V2 tables and indexes in `apps/api/prisma/migrations/20260526000000_add_coordinator_v2/migration.sql`
-- [ ] T011 Implement V2 repository CRUD and DTO mappers in `apps/api/src/services/coordinator-v2/coordinator-v2-repo.ts`
+- [ ] T011 Implement V2 repository CRUD, run message persistence, and DTO mappers in `apps/api/src/services/coordinator-v2/coordinator-v2-repo.ts` and `apps/api/src/services/coordinator-v2/coordinator-v2-messages.ts`
 - [ ] T012 Implement V2 structured log redaction and persistence in `apps/api/src/services/coordinator-v2/coordinator-v2-logs.ts`
 - [ ] T013 Implement `ExecutionBackend` types and backend registry in `apps/api/src/services/coordinator-v2/execution-backend.ts`
 - [ ] T014 Implement deterministic mock execution backend with success, failure, conflict, gate, timeout, cancellation, and backend-unavailable fixtures in `apps/api/src/services/coordinator-v2/mock-execution-backend.ts`
@@ -47,7 +47,7 @@
 - [ ] T020 Implement V2 route validation schemas and error response helpers in `apps/api/src/domains/coordinator-v2/routes.ts`
 - [ ] T021 Register V2 API routes in `apps/api/src/index.ts`
 - [ ] T022 Add V2 event emission helpers without client control events in `apps/api/src/websocket/index.ts`
-- [ ] T023 Update V2 contract docs with CLI required output fields, continuation trigger semantics, and artifact path response fields in `specs/001-terminal-sdd-coordinator-v2/contracts/cli.md`
+- [ ] T023 Update V2 contract docs with interactive `v2:run`, `v2:continue`, CLI required output fields, continuation trigger semantics, and artifact path response fields in `specs/001-terminal-sdd-coordinator-v2/contracts/cli.md`
 
 **Checkpoint**: Shared contracts, database, backend abstraction, provider invoke path, timeout policy, artifact paths, and route skeletons exist and user-story implementation can begin.
 
@@ -59,28 +59,28 @@
 
 **Goal**: A developer can create a mock V2 run from the terminal and inspect durable status/logs after the command exits.
 
-**Independent Test**: Run `pnpm v2:run --question "..." --backend mock --providers mock`, then `pnpm v2:status <runId>` and `pnpm v2:logs <runId>`; verify run id, stage, document paths, worker list, backend ids, provider summary, fallback state, errors, human gates, final report status, artifact paths, and redacted logs are visible.
+**Independent Test**: Run `pnpm v2:run --question "..." --backend mock --providers mock`, send one interactive input, exit, then run `pnpm v2:continue <runId> --text "..."`, `pnpm v2:status <runId>`, and `pnpm v2:logs <runId>`; verify run id, stage, conversation messages, document paths, worker list, backend ids, provider summary, fallback state, errors, human gates, final report status, artifact paths, and redacted logs are visible.
 
 ### Tests for User Story 1
 
 - [ ] T024 [P] [US1] Add shared contract tests for V2 DTOs and events in `apps/api/tests/coordinator-v2-contracts.test.ts`
-- [ ] T025 [P] [US1] Add API integration tests for create/status/logs mock run flow in `apps/api/tests/coordinator-v2.test.ts`
-- [ ] T026 [P] [US1] Add CLI tests for `v2:run`, `v2:status`, and `v2:logs` JSON output in `apps/api/tests/coordinator-v2-cli.test.ts`
+- [ ] T025 [P] [US1] Add API integration tests for create/continue/status/logs mock run flow in `apps/api/tests/coordinator-v2.test.ts`
+- [ ] T026 [P] [US1] Add CLI tests for interactive `v2:run`, `v2:continue`, `v2:status`, and `v2:logs` JSON output in `apps/api/tests/coordinator-v2-cli.test.ts`
 - [ ] T027 [P] [US1] Add CLI required-field assertion tests for run id, stage, SDD paths, Worker task ids, Hermes/backend task ids, task states, provider usage, fallback state, errors, blocked/conflict/gate state, final report path, and artifact paths in `apps/api/tests/coordinator-v2-cli.test.ts`
-- [ ] T028 [P] [US1] Add repository persistence tests for run/doc/task/log records and document path fields in `apps/api/tests/coordinator-v2-repo.test.ts`
+- [ ] T028 [P] [US1] Add repository persistence tests for run/message/doc/task/log records and document path fields in `apps/api/tests/coordinator-v2-repo.test.ts`
 
 ### Implementation for User Story 1
 
-- [ ] T029 [US1] Implement `createCoordinatorRunV2`, `getCoordinatorRunV2Status`, and `listCoordinatorRunV2Logs` in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
+- [ ] T029 [US1] Implement `createCoordinatorRunV2`, `continueCoordinatorRunV2`, `getCoordinatorRunV2Status`, and `listCoordinatorRunV2Logs` in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
 - [ ] T030 [US1] Implement initial Coordinator drafting/planning mock workflow that creates spec, plan, tasks, document paths, and initial worker records in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
-- [ ] T031 [US1] Implement create/status/logs API handlers in `apps/api/src/domains/coordinator-v2/routes.ts`
-- [ ] T032 [US1] Implement CLI argument parsing and output rendering for `run`, `status`, and `logs` in `apps/api/src/cli/coordinator-v2.ts`
+- [ ] T031 [US1] Implement create/continue/status/logs API handlers in `apps/api/src/domains/coordinator-v2/routes.ts`
+- [ ] T032 [US1] Implement CLI argument parsing, default interactive session loop, `/exit` handling, and output rendering for `run`, `continue`, `status`, and `logs` in `apps/api/src/cli/coordinator-v2.ts`
 - [ ] T033 [US1] Add readable terminal formatting helpers for required status fields in `apps/api/src/cli/coordinator-v2.ts`
 - [ ] T034 [US1] Add readable terminal formatting helpers for required logs fields and redacted errors in `apps/api/src/cli/coordinator-v2.ts`
 - [ ] T035 [US1] Emit and persist structured logs for run creation, document generation, backend parent mapping, provider selection, and status sync in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
 - [ ] T036 [US1] Add V2 route registration and auth handling tests for local/API access in `apps/api/tests/coordinator-v2.test.ts`
 
-**Checkpoint**: User Story 1 is independently functional as the MVP terminal-first status/log loop with every required CLI field asserted.
+**Checkpoint**: User Story 1 is independently functional as the MVP interactive terminal-first run/continue/status/log loop with every required CLI field asserted.
 
 **Phase Commit**: After T024-T036 pass US1 tests, commit with a Chinese message such as `实现 V2 终端创建和状态日志查看`.
 
@@ -136,7 +136,7 @@
 - [ ] T058 [P] [US3] Add partial failure lifecycle tests in `apps/api/tests/coordinator-v2.test.ts`
 - [ ] T059 [P] [US3] Add conflict detection and HumanGateV2 creation tests in `apps/api/tests/coordinator-v2.test.ts`
 - [ ] T060 [P] [US3] Add human gate answer and continuation API tests in `apps/api/tests/coordinator-v2.test.ts`
-- [ ] T061 [P] [US3] Add continuation trigger tests proving `v2:answer` resumes or queues the next Coordinator action in `apps/api/tests/coordinator-v2.test.ts`
+- [ ] T061 [P] [US3] Add continuation trigger tests proving `v2:answer` and `v2:continue` resume or queue the next Coordinator action in `apps/api/tests/coordinator-v2.test.ts`
 - [ ] T062 [P] [US3] Add CLI tests for `v2:answer` and blocked/conflicted status output in `apps/api/tests/coordinator-v2-cli.test.ts`
 - [ ] T063 [P] [US3] Add redaction tests for gate/provider/backend errors in `apps/api/tests/coordinator-v2.test.ts`
 

@@ -10,19 +10,20 @@
 
 ## User Scenarios & Testing *(mandatory)*
 
-### User Story 1 - Create and Inspect a CLI-First SDD Run (Priority: P1)
+### User Story 1 - Create, Chat, and Inspect a CLI-First SDD Run (Priority: P1)
 
-As a developer or PM debugging multi-agent execution, I can start a V2 run from the terminal with a natural-language requirement and immediately see the run id, current stage, generated SDD document locations, initial worker queue, provider selection, and traceable task identifiers without opening the web UI.
+As a developer or PM debugging multi-agent execution, I can start a V2 run from the terminal with a natural-language requirement, enter an interactive terminal session by default, and immediately see the run id, current stage, generated SDD document locations, initial worker queue, provider selection, and traceable task identifiers without opening the web UI.
 
 **Why this priority**: This is the minimum useful terminal-first workflow and proves that the V2 run has a durable source of truth instead of relying on transient terminal output.
 
-**Independent Test**: Can be tested by creating one run with the default mock provider path, polling status, and confirming that the run record, SDD document records, task records, provider summary, and logs remain visible after the command exits.
+**Independent Test**: Can be tested by creating one run with the default mock provider path, sending an additional interactive input, exiting the terminal session, polling status, and confirming that the run record, conversation input history, SDD document records, task records, provider summary, and logs remain visible after the command exits.
 
 **Acceptance Scenarios**:
 
-1. **Given** the system is running with mock execution enabled, **When** a user runs `pnpm v2:run --question "..."`, **Then** the terminal shows a stable run id, current stage, SDD document paths, provider summary, and any created parent or worker task ids.
+1. **Given** the system is running with mock execution enabled, **When** a user runs `pnpm v2:run --question "..."`, **Then** the terminal shows a stable run id, current stage, SDD document paths, provider summary, and any created parent or worker task ids, then remains in an interactive session unless `--no-interactive` is used.
 2. **Given** a V2 run was created earlier, **When** the user runs `pnpm v2:status <runId>`, **Then** the terminal shows the current stage, SDD document status, worker task list, Hermes task ids when available, task states, provider usage, fallback state, errors, blocked/conflict state, and open human gates.
 3. **Given** the user asks for logs for a known run, **When** the user runs `pnpm v2:logs <runId>`, **Then** logs are shown in chronological order with run id, stage, task id, provider, backend task id, severity, message, and redacted error details.
+4. **Given** a V2 run already exists, **When** the user runs `pnpm v2:continue <runId> --text "..."`, **Then** the input is appended to the same run conversation and the Coordinator resumes or queues the next action without creating a duplicate run.
 
 ---
 
@@ -117,6 +118,8 @@ As an existing agent-im user, I can continue using IM, group chat, @Agent mentio
 - The Coordinator attempts to complete a run by forwarding Worker output without synthesis.
 - A validation task is assigned to the same Worker that produced the implementation result.
 - The user answers a human gate after the run was canceled or timed out.
+- The user exits an interactive terminal session while Workers keep running.
+- The user continues a completed run and expects a new continuation round instead of overwriting the previous final report.
 - The user cancels during SDD drafting, during Worker dispatch, while reviewing partial results, or while waiting for human input.
 - A terminal command references an unknown run id, task id, or gate id.
 - Logs contain provider errors, prompts, or environment-derived values that must be redacted.
@@ -126,13 +129,13 @@ As an existing agent-im user, I can continue using IM, group chat, @Agent mentio
 
 ### Functional Requirements
 
-- **FR-001**: System MUST allow a user to create a V2 SDD Coordinator run from the terminal using a natural-language question and optional provider list.
+- **FR-001**: System MUST allow a user to create a V2 SDD Coordinator run from the terminal using a natural-language question and optional provider list, entering interactive terminal mode by default unless the user requests non-interactive mode.
 - **FR-002**: System MUST create V2 as a separate run model from the legacy collaboration model, and MUST NOT replace or alter existing IM, @mention, A2A, workroom, workspace, provider runtime, or legacy collaboration behavior.
 - **FR-003**: System MUST persist a `CoordinatorRunV2` record for every V2 run with run id, initiating user or operator context, original question, current stage, terminal status, provider selection, fallback policy, timestamps, cancellation state, and final outcome.
 - **FR-004**: System MUST persist `SddDocument` records for spec, plan, tasks, and final report, including document type, status, version, content location, summary, provenance, and relation to the V2 run.
 - **FR-005**: System MUST persist `WorkerTaskV2` records for every Coordinator-dispatched task, including title, prompt/brief, role, dependency metadata, local state, backend task id, provider, assignee, result summary, artifact references, failure reason, and timestamps.
 - **FR-006**: System MUST persist `HumanGateV2` records for any required user confirmation, missing information, permission check, budget question, conflict resolution, or high-risk action decision.
-- **FR-007**: System MUST expose terminal commands for run creation, status, logs, human-gate answer, cancellation, report retrieval, provider listing, and provider health checks.
+- **FR-007**: System MUST expose terminal commands for run creation, interactive input, continuation by run id, status, logs, human-gate answer, cancellation, report retrieval, provider listing, and provider health checks.
 - **FR-008**: Terminal status output MUST show run id, current stage, SDD document paths, Worker task list, Hermes task ids where present, task states, provider usage, fallback state, errors, blocked state, conflict state, human gates, final report availability, and artifact paths.
 - **FR-009**: System MUST define typed contracts for V2 API payloads, CLI command inputs/outputs, shared run/task/gate/provider types, WebSocket or event payloads for future thin viewers, database entities, provider capability metadata, and execution backend status mapping.
 - **FR-010**: System MUST keep the durable source of truth in persisted agent-im state plus backend task state, and MUST NOT treat terminal logs as the only source of run state.
@@ -146,7 +149,7 @@ As an existing agent-im user, I can continue using IM, group chat, @Agent mentio
 - **FR-018**: System MUST synchronize backend task status, result, summary, blocked reason, failure reason, and log references into V2 run state.
 - **FR-019**: If the execution backend is unavailable or cannot provide required task state, the affected run MUST enter `BLOCKED` or `FAILED` with a visible reason and MUST NOT silently succeed.
 - **FR-020**: System MUST support cancellation of V2 runs and best-effort cancellation or terminal marking of unfinished backend tasks.
-- **FR-021**: System MUST support continuation after a human gate answer without duplicating already completed Worker tasks.
+- **FR-021**: System MUST support continuation after a human gate answer and explicit `v2:continue <runId>` user input without duplicating already completed Worker tasks.
 - **FR-022**: `CoordinatorRunV2` states MUST include drafting, planning, dispatching, running, reviewing, completed, partial, blocked, conflicted, canceled, timed out, and failed outcomes.
 - **FR-023**: `WorkerTaskV2` states MUST include pending, queued, running, completed, failed, blocked, canceled, and timed out outcomes.
 - **FR-024**: Mock provider execution MUST remain the default automated-test path for V2, including run creation, task execution, failure simulation, conflict simulation, human gate simulation, cancellation, and report generation.
@@ -171,6 +174,7 @@ As an existing agent-im user, I can continue using IM, group chat, @Agent mentio
 - **HermesBackendTaskMapping**: The association between agent-im V2 records and Hermes-style task ids, including parent, worker, review, human-input, and continuation roles.
 - **ProviderRuntimeSelection**: The provider choice and runtime capability record for each run or Worker task, including requested provider, actual provider, fallback permission, fallback result, health status, and non-secret failure information.
 - **RunLogV2**: A structured event or log entry for V2 execution, including run id, stage, task id, gate id, backend task id, provider, severity, message, redacted error, timestamp, and operator-visible metadata.
+- **RunMessageV2**: A persisted user/Coordinator conversation entry for the V2 run, including interactive input, `v2:continue` input, gate answers, Coordinator summaries, and timestamps.
 
 ## Success Criteria *(mandatory)*
 
@@ -189,7 +193,7 @@ As an existing agent-im user, I can continue using IM, group chat, @Agent mentio
 
 ## Constitution Alignment *(mandatory)*
 
-- **Conversation Slice**: The primary slice is terminal-to-Coordinator-to-Workers-to-terminal: a developer submits a requirement, the Coordinator creates SDD artifacts, dispatches parallel Workers through a durable backend, handles gates or failures, synthesizes a final report, and exposes progress through terminal commands. Future Web/IM viewers are read-only or thin viewers over the same V2 state in this phase.
+- **Conversation Slice**: The primary slice is interactive terminal-to-Coordinator-to-Workers-to-terminal: a developer submits a requirement, continues the same run by terminal input or `v2:continue`, the Coordinator creates SDD artifacts, dispatches parallel Workers through a durable backend, handles gates or failures, synthesizes a final report, and exposes progress through terminal commands. Future Web/IM viewers are read-only or thin viewers over the same V2 state in this phase.
 - **Typed Contracts**: V2 affects shared run/task/gate/provider status types, CLI command input/output shapes, API payloads for run lifecycle and provider health, event/WebSocket payloads for future viewers, persisted database entities for `CoordinatorRunV2`, `SddDocument`, `WorkerTaskV2`, `HumanGateV2`, `RunLogV2`, provider runtime capability metadata, and `ExecutionBackend` status/result mapping.
 - **Quality Gates**: Required gates include unit tests for state transitions and provider errors, integration tests for mock run lifecycle, task dispatch, backend mapping, status/log/report commands, human gate continuation, cancellation, partial failure, conflict handling, and regression tests for IM, @mention, A2A, old collaboration, workroom/workspace, provider runtime, and mock provider behavior. Manual evidence is required for Qwen and DeepSeek health/invoke because real providers are not the default automated path.
 - **Secure Control**: Secrets must come from approved environment variables and must never be logged or shown. Run creation, backend task creation, cancellation, continuation, artifact access, provider invocation, fallback, and high-risk actions require explicit authorization or a documented local development control path. Fallback must be explicit. Human gates are required for missing information, permission, budget, conflict, and high-risk actions.

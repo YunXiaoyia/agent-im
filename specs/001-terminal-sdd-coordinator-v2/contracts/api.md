@@ -18,6 +18,7 @@ type CoordinatorRunV2DTO = {
   fallbackState: V2FallbackState;
   executionBackend: string;
   backendParentTaskId: string | null;
+  interactiveDefault: boolean;
   sddDocumentRoot: string | null;
   finalReportDocumentId: string | null;
   blockedReason: string | null;
@@ -32,6 +33,7 @@ type CoordinatorRunV2DTO = {
   documents: SddDocumentDTO[];
   workerTasks: WorkerTaskV2DTO[];
   humanGates: HumanGateV2DTO[];
+  messages: RunMessageV2DTO[];
   backendMappings: BackendTaskMappingDTO[];
 };
 ```
@@ -44,8 +46,33 @@ type CreateCoordinatorRunV2Request = {
   providers?: string[];
   backend?: 'mock' | 'hermes';
   allowFallback?: boolean;
+  interactive?: boolean;
   idempotencyKey?: string;
   timeoutMs?: number;
+};
+```
+
+### ContinueCoordinatorRunV2Request
+
+```ts
+type ContinueCoordinatorRunV2Request = {
+  text: string;
+  interactive?: boolean;
+};
+```
+
+### RunMessageV2DTO
+
+```ts
+type RunMessageV2DTO = {
+  id: string;
+  runId: string;
+  role: 'USER' | 'COORDINATOR' | 'SYSTEM';
+  source: 'RUN_INITIAL_QUESTION' | 'RUN_INTERACTIVE' | 'CONTINUE_COMMAND' | 'HUMAN_GATE_ANSWER' | 'COORDINATOR_SUMMARY';
+  content: string;
+  round: number;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
 };
 ```
 
@@ -134,6 +161,31 @@ Response:
   logs: RunLogV2DTO[];
 }
 ```
+
+### Continue Run
+
+```http
+POST /api/coordinator-v2/runs/:runId/continue
+```
+
+Request: `ContinueCoordinatorRunV2Request`
+
+Response:
+
+```ts
+{
+  run: CoordinatorRunV2DTO;
+  message: RunMessageV2DTO;
+  continuationQueued: boolean;
+  nextAction: 'RESUME_NOW' | 'QUEUED_FOR_CHECKPOINT' | 'NEW_CONTINUATION_ROUND';
+}
+```
+
+Errors:
+
+- `404 RUN_NOT_FOUND`
+- `409 RUN_TERMINAL`
+- `400 EMPTY_CONTINUATION_TEXT`
 
 ### Answer Human Gate
 

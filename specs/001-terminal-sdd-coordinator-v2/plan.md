@@ -6,7 +6,7 @@
 
 ## Summary
 
-Build a new V2 execution foundation beside the existing `CollaborationRun` flow. The first phase is terminal-first: CLI commands create, observe, answer, cancel, and report on durable `CoordinatorRunV2` records. The Coordinator generates SDD spec/plan/tasks, dispatches flat parallel Worker tasks through an `ExecutionBackend`, syncs Hermes-style task state into agent-im, opens `HumanGateV2` for missing decisions, and synthesizes final reports. Existing IM, @mention, A2A, workroom, workspace, provider runtime, and legacy collaboration behavior remain unchanged.
+Build a new V2 execution foundation beside the existing `CollaborationRun` flow. The first phase is terminal-first: `pnpm v2:run` creates a durable `CoordinatorRunV2` and enters an interactive terminal session by default, while `pnpm v2:continue <runId>` resumes or appends input to the same run later. CLI commands also observe, answer gates, cancel, and report on runs. The Coordinator generates SDD spec/plan/tasks, dispatches flat parallel Worker tasks through an `ExecutionBackend`, syncs Hermes-style task state into agent-im, opens `HumanGateV2` for missing decisions, and synthesizes final reports. Existing IM, @mention, A2A, workroom, workspace, provider runtime, and legacy collaboration behavior remain unchanged.
 
 The technical approach is to add shared V2 contracts in `packages/shared`, Prisma-backed V2 entities in `apps/api/prisma`, API services and routes in `apps/api/src`, a small API-backed CLI entrypoint in `apps/api/src/cli`, and mock-first tests. Hermes Kanban is represented behind an `ExecutionBackend` adapter; mock backend/provider paths are the default automated route, while Qwen and DeepSeek health/invoke are manual acceptance paths using existing OpenAI-compatible provider runtime adapters.
 
@@ -24,7 +24,7 @@ The technical approach is to add shared V2 contracts in `packages/shared`, Prism
 
 **Project Type**: Existing pnpm monorepo web application with API, web, shared contracts, and e2e packages.
 
-**Performance Goals**: Mock V2 run creation should return a run id and initial status within 5 seconds; cancellation should mark unfinished work terminal within 10 seconds in mock tests; status/log/report commands should be bounded by persisted state reads plus a single backend sync attempt.
+**Performance Goals**: Mock V2 run creation should return a run id and initial interactive prompt/status within 5 seconds; `v2:continue` should append input and return the next action within 5 seconds in mock mode; cancellation should mark unfinished work terminal within 10 seconds in mock tests; status/log/report commands should be bounded by persisted state reads plus a single backend sync attempt.
 
 **Constraints**: Preserve mock provider as default test path; no real provider calls in automated tests; fallback disabled unless explicitly allowed; no secret values in logs/status/errors; V2 must not alter legacy collaboration state machines; Hermes backend failures must become visible `BLOCKED` or `FAILED` outcomes.
 
@@ -78,6 +78,7 @@ apps/api/
 │   ├── services/
 │   │   ├── coordinator-v2-service.ts    # Run lifecycle and Coordinator orchestration
 │   │   ├── coordinator-v2-repo.ts       # Prisma persistence and DTO mapping
+│   │   ├── coordinator-v2-messages.ts   # Interactive run message persistence
 │   │   ├── coordinator-v2-logs.ts       # Structured log persistence/redaction
 │   │   ├── execution-backend.ts         # Backend interface and mock adapter
 │   │   ├── hermes-execution-backend.ts  # Hermes Kanban adapter

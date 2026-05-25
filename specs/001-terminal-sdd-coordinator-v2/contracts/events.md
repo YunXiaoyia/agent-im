@@ -17,6 +17,17 @@ type CoordinatorV2UpdatePayload = {
 };
 ```
 
+### `coordinator-v2:message`
+
+Emitted when interactive input, `v2:continue`, a gate answer, or a Coordinator summary is appended to the run conversation.
+
+```ts
+type CoordinatorV2MessagePayload = {
+  runId: string;
+  message: RunMessageV2DTO;
+};
+```
+
 ### `coordinator-v2:log`
 
 Emitted for operator-visible structured log entries.

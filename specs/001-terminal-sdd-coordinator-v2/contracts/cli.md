@@ -9,11 +9,13 @@ CLI commands are thin wrappers over the V2 API/service layer. Output defaults to
 - Errors must never include API keys, authorization headers, raw tokens, or full provider secrets.
 - `--json` returns the DTO shapes defined in shared V2 types.
 - Unknown ids return a not-found error and non-zero exit.
+- `pnpm v2:run` enters interactive mode by default. Use `--no-interactive` for one-shot automation.
+- Interactive mode appends each user input to the same run and uses the same continuation path as `pnpm v2:continue <runId> --text "..."`.
 
 ## `pnpm v2:run`
 
 ```bash
-pnpm v2:run --question "..." [--providers qwen,deepseek] [--backend mock|hermes] [--allow-fallback] [--json]
+pnpm v2:run --question "..." [--providers qwen,deepseek] [--backend mock|hermes] [--allow-fallback] [--no-interactive] [--json]
 ```
 
 ### Input
@@ -22,6 +24,7 @@ pnpm v2:run --question "..." [--providers qwen,deepseek] [--backend mock|hermes]
 - `providers`: optional ordered provider list; default is `mock`.
 - `backend`: optional execution backend; default is `mock` for automated/local tests.
 - `allow-fallback`: optional explicit fallback permission; default false.
+- `no-interactive`: optional automation mode; default is interactive terminal mode.
 
 ### Output Fields
 
@@ -35,6 +38,38 @@ pnpm v2:run --question "..." [--providers qwen,deepseek] [--backend mock|hermes]
 - `providers.actual`
 - `fallback`
 - `logsTail[]`
+- `interactive`: whether the CLI remains attached to the run session.
+
+## `pnpm v2:continue`
+
+```bash
+pnpm v2:continue <runId> --text "..." [--interactive] [--json]
+```
+
+### Input
+
+- `runId`: required existing run id.
+- `text`: required additional user instruction or context.
+- `interactive`: optional; after appending the text, remain attached to the run session for more input.
+
+### Output Fields
+
+- `runId`
+- `messageId`
+- `stage`
+- `state`
+- `continuationQueued`
+- `nextAction`
+- `logsTail[]`
+
+### Behavior
+
+- Appends input to the same run conversation history.
+- Does not create a duplicate `CoordinatorRunV2`.
+- If the run is active, queues the input for the Coordinator's next safe checkpoint.
+- If the run is `BLOCKED` or `CONFLICTED`, attempts to resume through the same continuation path used by human-gate answers.
+- If the run is `COMPLETED`, creates a new continuation round and preserves the previous final report as historical output.
+- If the run is `CANCELED`, `TIMED_OUT`, or `FAILED`, returns a terminal-state error unless an explicit future reopen mode is added.
 
 ## `pnpm v2:status`
 

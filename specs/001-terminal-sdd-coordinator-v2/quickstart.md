@@ -13,10 +13,14 @@ pnpm --filter api prisma:migrate
 
 The default automated path uses mock provider and mock execution backend.
 
+`pnpm v2:run` enters an interactive terminal session by default. Use `--no-interactive` in scripts or tests that need one-shot behavior.
+
 ## Mock Run Happy Path
 
 ```bash
 pnpm v2:run --question "Create a small SDD plan for a mock feature" --backend mock --providers mock
+> Add one more constraint and continue the same run
+> /exit
 pnpm v2:status <runId>
 pnpm v2:logs <runId>
 pnpm v2:report <runId>
@@ -29,12 +33,28 @@ Expected:
 - Spec, plan, tasks, and final report documents are discoverable.
 - Worker tasks include local ids and backend task ids.
 - Provider usage shows `mock`.
+- Interactive input is persisted in the same run conversation history.
 - Final report is synthesized by Coordinator.
+
+## Continue Existing Run
+
+```bash
+pnpm v2:continue <runId> --text "Add acceptance criteria for the previous plan"
+pnpm v2:status <runId>
+```
+
+Expected:
+
+- No duplicate run is created.
+- The new user input is persisted as a run message.
+- The Coordinator resumes immediately or queues the input for the next safe checkpoint.
+- If the run was already completed, a continuation round is created while the previous final report remains available.
 
 ## Mock Parallel Worker Path
 
 ```bash
 pnpm v2:run --question "Plan three independent mock tasks and validate them" --backend mock --providers mock
+> /exit
 pnpm v2:status <runId> --json
 ```
 
@@ -50,6 +70,7 @@ Use the implementation's mock fixture flag or seeded test scenario for one succe
 
 ```bash
 pnpm v2:run --question "Mock partial failure scenario" --backend mock --providers mock
+> /exit
 pnpm v2:status <runId>
 pnpm v2:report <runId>
 ```
@@ -67,6 +88,7 @@ Use the implementation's mock fixture flag or seeded test scenario for missing i
 
 ```bash
 pnpm v2:run --question "Mock missing information gate" --backend mock --providers mock
+> /exit
 pnpm v2:status <runId>
 pnpm v2:answer <runId> <gateId> --text "Use option A and continue"
 pnpm v2:status <runId>
@@ -82,6 +104,7 @@ Expected:
 
 ```bash
 pnpm v2:run --question "Mock long running task" --backend mock --providers mock
+> /exit
 pnpm v2:cancel <runId> --reason "operator requested stop"
 pnpm v2:status <runId>
 pnpm v2:report <runId>

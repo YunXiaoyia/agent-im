@@ -15,6 +15,8 @@ Represents one terminal-created SDD multi-agent execution run.
 - `primaryProvider`: selected provider for Coordinator work.
 - `fallbackAllowed`: boolean policy for this run.
 - `fallbackState`: `NONE`, `AVAILABLE`, `USED`, `DISALLOWED`, or `FAILED`.
+- `interactiveDefault`: whether `v2:run` keeps the terminal attached by default for this run.
+- `currentRound`: continuation/review round number.
 - `executionBackend`: backend id, initially `mock` or `hermes`.
 - `backendParentTaskId`: Hermes/mock parent task id when created.
 - `sddDocumentRoot`: stable path or logical root for generated documents.
@@ -56,6 +58,7 @@ Represents one terminal-created SDD multi-agent execution run.
 - Has many `WorkerTaskV2`.
 - Has many `HumanGateV2`.
 - Has many `RunLogV2`.
+- Has many `RunMessageV2`.
 - Has many `HermesBackendTaskMapping`.
 
 ### Validation Rules
@@ -64,7 +67,33 @@ Represents one terminal-created SDD multi-agent execution run.
 - Fallback may only be recorded as `USED` when `fallbackAllowed=true`.
 - Terminal states cannot transition back to active states except through an explicit continuation path from `BLOCKED` or `CONFLICTED`.
 - `COMPLETED` requires a final report document.
+- Continuing a completed run increments `currentRound` and preserves previous final report documents.
 - `PARTIAL` requires at least one completed Worker task and at least one failed/blocked/timed-out Worker task.
+
+## RunMessageV2
+
+Represents one user, Coordinator, or system conversation entry within a long-running V2 run.
+
+### Fields
+
+- `id`
+- `runId`
+- `role`: `USER`, `COORDINATOR`, `SYSTEM`
+- `source`: `RUN_INTERACTIVE`, `RUN_INITIAL_QUESTION`, `CONTINUE_COMMAND`, `HUMAN_GATE_ANSWER`, `COORDINATOR_SUMMARY`
+- `content`
+- `round`
+- `metadataJson`: optional redacted metadata such as terminal session id or linked gate id.
+- `createdAt`
+
+### Relationships
+
+- Belongs to `CoordinatorRunV2`.
+
+### Validation Rules
+
+- User messages must be non-empty.
+- Messages for canceled, timed-out, or failed runs are rejected unless a future reopen mode is explicitly added.
+- Messages for completed runs create a new continuation round rather than overwriting prior final reports.
 
 ## SddDocument
 
