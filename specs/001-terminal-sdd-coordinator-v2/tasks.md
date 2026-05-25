@@ -222,18 +222,18 @@
 
 ### Tests for User Story 6
 
-- [ ] T093 [P] [US6] Add regression assertions that legacy collaboration API routes still return unchanged shapes in `apps/api/tests/coordinator-v2-regression.test.ts`
-- [ ] T094 [P] [US6] Add regression assertions that @mention and A2A dispatch states are unchanged in `apps/api/tests/coordinator-v2-regression.test.ts`
-- [ ] T095 [P] [US6] Add regression assertions that provider runtime mock fallback metrics remain isolated from V2 fallback policy in `apps/api/tests/coordinator-v2-regression.test.ts`
-- [ ] T096 [P] [US6] Add WebSocket type compatibility tests for legacy events plus V2 read-only events in `apps/api/tests/coordinator-v2-regression.test.ts`
+- [X] T093 [P] [US6] Add regression assertions that legacy collaboration API routes still return unchanged shapes in `apps/api/tests/coordinator-v2-regression.test.ts`
+- [X] T094 [P] [US6] Add regression assertions that @mention and A2A dispatch states are unchanged in `apps/api/tests/coordinator-v2-regression.test.ts`
+- [X] T095 [P] [US6] Add regression assertions that provider runtime mock fallback metrics remain isolated from V2 fallback policy in `apps/api/tests/coordinator-v2-regression.test.ts`
+- [X] T096 [P] [US6] Add WebSocket type compatibility tests for legacy events plus V2 read-only events in `apps/api/tests/coordinator-v2-regression.test.ts`
 
 ### Implementation for User Story 6
 
-- [ ] T097 [US6] Keep V2 routes under `/api/coordinator-v2` without modifying existing collaboration route behavior in `apps/api/src/index.ts`
-- [ ] T098 [US6] Ensure V2 Prisma relations do not add required fields to existing `User`, `Thread`, `AgentInvocation`, or `CollaborationRun` write paths in `apps/api/prisma/schema.prisma`
-- [ ] T099 [US6] Ensure V2 event additions do not require existing web clients to handle new events in `packages/shared/src/events.ts`
-- [ ] T100 [US6] Update `apps/web/src/services/socket.ts` only if TypeScript requires compatibility with added read-only V2 events
-- [ ] T101 [US6] Run and record legacy regression commands from `quickstart.md` in `specs/001-terminal-sdd-coordinator-v2/quickstart.md`
+- [X] T097 [US6] Keep V2 routes under `/api/coordinator-v2` without modifying existing collaboration route behavior in `apps/api/src/index.ts`
+- [X] T098 [US6] Ensure V2 Prisma relations do not add required fields to existing `User`, `Thread`, `AgentInvocation`, or `CollaborationRun` write paths in `apps/api/prisma/schema.prisma`
+- [X] T099 [US6] Ensure V2 event additions do not require existing web clients to handle new events in `packages/shared/src/events.ts`
+- [X] T100 [US6] Update `apps/web/src/services/socket.ts` only if TypeScript requires compatibility with added read-only V2 events
+- [X] T101 [US6] Run and record legacy regression commands from `quickstart.md` in `specs/001-terminal-sdd-coordinator-v2/quickstart.md`
 
 **Checkpoint**: User Story 6 proves V2 is isolated from existing collaboration behavior.
 

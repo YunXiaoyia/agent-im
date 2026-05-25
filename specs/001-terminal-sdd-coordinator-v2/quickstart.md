@@ -192,3 +192,8 @@ Existing flows that must remain green:
 - Legacy `CollaborationRun` creation, status, cancellation, workroom, and workspace tests.
 - Provider runtime tests for mock and OpenAI-compatible adapters.
 - Security tests covering secret redaction and protected operations.
+
+Recorded automated regression coverage:
+
+- `pnpm --filter api test coordinator-v2-regression.test.ts`
+- `pnpm --filter api test mention.test.ts a2a.test.ts collaboration.test.ts provider-runtime.test.ts websocket.test.ts`
