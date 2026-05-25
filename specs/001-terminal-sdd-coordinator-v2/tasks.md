@@ -63,22 +63,22 @@
 
 ### Tests for User Story 1
 
-- [ ] T024 [P] [US1] Add shared contract tests for V2 DTOs and events in `apps/api/tests/coordinator-v2-contracts.test.ts`
-- [ ] T025 [P] [US1] Add API integration tests for create/continue/status/logs mock run flow in `apps/api/tests/coordinator-v2.test.ts`
-- [ ] T026 [P] [US1] Add CLI tests for interactive `v2:run`, `v2:continue`, `v2:status`, and `v2:logs` JSON output in `apps/api/tests/coordinator-v2-cli.test.ts`
-- [ ] T027 [P] [US1] Add CLI required-field assertion tests for run id, stage, SDD paths, Worker task ids, Hermes/backend task ids, task states, provider usage, fallback state, errors, blocked/conflict/gate state, final report path, and artifact paths in `apps/api/tests/coordinator-v2-cli.test.ts`
-- [ ] T028 [P] [US1] Add repository persistence tests for run/message/doc/task/log records and document path fields in `apps/api/tests/coordinator-v2-repo.test.ts`
+- [X] T024 [P] [US1] Add shared contract tests for V2 DTOs and events in `apps/api/tests/coordinator-v2-contracts.test.ts`
+- [X] T025 [P] [US1] Add API integration tests for create/continue/status/logs mock run flow in `apps/api/tests/coordinator-v2.test.ts`
+- [X] T026 [P] [US1] Add CLI tests for interactive `v2:run`, `v2:continue`, `v2:status`, and `v2:logs` JSON output in `apps/api/tests/coordinator-v2-cli.test.ts`
+- [X] T027 [P] [US1] Add CLI required-field assertion tests for run id, stage, SDD paths, Worker task ids, Hermes/backend task ids, task states, provider usage, fallback state, errors, blocked/conflict/gate state, final report path, and artifact paths in `apps/api/tests/coordinator-v2-cli.test.ts`
+- [X] T028 [P] [US1] Add repository persistence tests for run/message/doc/task/log records and document path fields in `apps/api/tests/coordinator-v2-repo.test.ts`
 
 ### Implementation for User Story 1
 
-- [ ] T029 [US1] Implement `createCoordinatorRunV2`, `continueCoordinatorRunV2`, `getCoordinatorRunV2Status`, and `listCoordinatorRunV2Logs` in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
-- [ ] T030 [US1] Implement initial Coordinator drafting/planning mock workflow that creates spec, plan, tasks, document paths, and initial worker records in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
-- [ ] T031 [US1] Implement create/continue/status/logs API handlers in `apps/api/src/domains/coordinator-v2/routes.ts`
-- [ ] T032 [US1] Implement CLI argument parsing, default interactive session loop, `/exit` handling, and output rendering for `run`, `continue`, `status`, and `logs` in `apps/api/src/cli/coordinator-v2.ts`
-- [ ] T033 [US1] Add readable terminal formatting helpers for required status fields in `apps/api/src/cli/coordinator-v2.ts`
-- [ ] T034 [US1] Add readable terminal formatting helpers for required logs fields and redacted errors in `apps/api/src/cli/coordinator-v2.ts`
-- [ ] T035 [US1] Emit and persist structured logs for run creation, document generation, backend parent mapping, provider selection, and status sync in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
-- [ ] T036 [US1] Add V2 route registration and auth handling tests for local/API access in `apps/api/tests/coordinator-v2.test.ts`
+- [X] T029 [US1] Implement `createCoordinatorRunV2`, `continueCoordinatorRunV2`, `getCoordinatorRunV2Status`, and `listCoordinatorRunV2Logs` in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
+- [X] T030 [US1] Implement initial Coordinator drafting/planning mock workflow that creates spec, plan, tasks, document paths, and initial worker records in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
+- [X] T031 [US1] Implement create/continue/status/logs API handlers in `apps/api/src/domains/coordinator-v2/routes.ts`
+- [X] T032 [US1] Implement CLI argument parsing, default interactive session loop, `/exit` handling, and output rendering for `run`, `continue`, `status`, and `logs` in `apps/api/src/cli/coordinator-v2.ts`
+- [X] T033 [US1] Add readable terminal formatting helpers for required status fields in `apps/api/src/cli/coordinator-v2.ts`
+- [X] T034 [US1] Add readable terminal formatting helpers for required logs fields and redacted errors in `apps/api/src/cli/coordinator-v2.ts`
+- [X] T035 [US1] Emit and persist structured logs for run creation, document generation, backend parent mapping, provider selection, and status sync in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
+- [X] T036 [US1] Add V2 route registration and auth handling tests for local/API access in `apps/api/tests/coordinator-v2.test.ts`
 
 **Checkpoint**: User Story 1 is independently functional as the MVP interactive terminal-first run/continue/status/log loop with every required CLI field asserted.
 

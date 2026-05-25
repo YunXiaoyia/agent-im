@@ -1,7 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { CoordinatorV2ErrorResponse } from '@agent-im/shared';
-import { getCoordinatorV2ProviderHealth, listCoordinatorV2Providers, selectCoordinatorV2Providers } from '../../services/coordinator-v2/provider-policy';
+import { getCoordinatorV2ProviderHealth, listCoordinatorV2Providers } from '../../services/coordinator-v2/provider-policy';
+import {
+  continueCoordinatorRunV2,
+  createCoordinatorRunV2,
+  getCoordinatorRunV2Status,
+  listCoordinatorRunV2Logs,
+} from '../../services/coordinator-v2/coordinator-v2-service';
 
 export async function registerCoordinatorV2Routes(app: FastifyInstance) {
   app.get('/health', async () => ({
@@ -18,22 +24,51 @@ export async function registerCoordinatorV2Routes(app: FastifyInstance) {
       });
     }
 
-    const selection = selectCoordinatorV2Providers({
-      providers: parsed.data.providers,
-      allowFallback: parsed.data.allowFallback,
-    });
+    try {
+      const result = await createCoordinatorRunV2({
+        ...parsed.data,
+        createdById: (request as any).user?.userId ?? null,
+      });
+      return reply.status(result.created ? 201 : 200).send(result);
+    } catch (error) {
+      return sendUnknownCoordinatorV2Error(reply, error);
+    }
+  });
 
-    return reply.status(501).send({
-      error: {
-        code: 'NOT_IMPLEMENTED',
-        message: 'Coordinator V2 run creation service is not implemented until US1',
-      },
-      preview: {
-        question: parsed.data.question,
-        backend: parsed.data.backend ?? 'mock',
-        providers: selection.requestedProviders,
-      },
-    });
+  app.get('/runs/:runId', { preHandler: [(app as any).authenticate] }, async (request, reply) => {
+    try {
+      const { runId } = request.params as { runId: string };
+      return reply.send({ run: await getCoordinatorRunV2Status(runId) });
+    } catch (error) {
+      return sendUnknownCoordinatorV2Error(reply, error);
+    }
+  });
+
+  app.post('/runs/:runId/continue', { preHandler: [(app as any).authenticate] }, async (request, reply) => {
+    const parsed = continueRunSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return sendCoordinatorV2Error(reply, 400, {
+        code: 'INVALID_REQUEST',
+        message: parsed.error.issues[0]?.message || 'Invalid request',
+      });
+    }
+
+    try {
+      const { runId } = request.params as { runId: string };
+      return reply.send(await continueCoordinatorRunV2(runId, parsed.data));
+    } catch (error) {
+      return sendUnknownCoordinatorV2Error(reply, error);
+    }
+  });
+
+  app.get('/runs/:runId/logs', { preHandler: [(app as any).authenticate] }, async (request, reply) => {
+    try {
+      const { runId } = request.params as { runId: string };
+      const query = logsQuerySchema.parse(request.query ?? {});
+      return reply.send({ runId, logs: await listCoordinatorRunV2Logs(runId, query) });
+    } catch (error) {
+      return sendUnknownCoordinatorV2Error(reply, error);
+    }
   });
 
   app.get('/providers', { preHandler: [(app as any).authenticate] }, async () => ({
@@ -57,10 +92,31 @@ const createRunSchema = z.object({
   timeoutMs: z.number().int().positive().optional(),
 });
 
+const continueRunSchema = z.object({
+  text: z.string().min(1),
+  interactive: z.boolean().optional(),
+});
+
+const logsQuerySchema = z.object({
+  tail: z.coerce.number().int().positive().max(1000).optional(),
+  level: z.enum(['DEBUG', 'INFO', 'WARN', 'ERROR']).optional(),
+});
+
 export function sendCoordinatorV2Error(
   reply: { status: (statusCode: number) => { send: (payload: unknown) => unknown } },
   statusCode: number,
   error: CoordinatorV2ErrorResponse
 ) {
   return reply.status(statusCode).send({ error });
+}
+
+function sendUnknownCoordinatorV2Error(
+  reply: { status: (statusCode: number) => { send: (payload: unknown) => unknown } },
+  error: unknown
+) {
+  const err = error as Error & { code?: string; statusCode?: number };
+  return sendCoordinatorV2Error(reply, err.statusCode ?? 500, {
+    code: err.code ?? 'INTERNAL_ERROR',
+    message: err.message || 'Coordinator V2 request failed',
+  });
 }

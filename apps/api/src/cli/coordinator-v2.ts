@@ -1,7 +1,137 @@
-async function main() {
-  const command = process.argv[2] ?? 'run';
+import {
+  continueCoordinatorRunV2,
+  createCoordinatorRunV2,
+  getCoordinatorRunV2Status,
+  listCoordinatorRunV2Logs,
+} from '../services/coordinator-v2/coordinator-v2-service';
 
-  throw new Error(`Coordinator V2 CLI command "${command}" is not implemented yet`);
+interface ParsedArgs {
+  positional: string[];
+  flags: Record<string, string | boolean>;
+}
+
+async function main() {
+  const [command = 'run', ...rest] = process.argv.slice(2);
+  const args = parseArgs(rest);
+
+  switch (command) {
+    case 'run': {
+      const question = stringFlag(args, 'question');
+      if (!question) throw new Error('--question is required');
+      const result = await createCoordinatorRunV2({
+        question,
+        backend: (stringFlag(args, 'backend') as any) || 'mock',
+        providers: splitProviders(stringFlag(args, 'providers')),
+        allowFallback: booleanFlag(args, 'allow-fallback'),
+        interactive: !booleanFlag(args, 'no-interactive'),
+        timeoutMs: numberFlag(args, 'timeout-ms'),
+      });
+      render(args, result.run, renderStatus);
+      break;
+    }
+    case 'continue': {
+      const runId = args.positional[0];
+      const text = stringFlag(args, 'text');
+      if (!runId) throw new Error('runId is required');
+      if (!text) throw new Error('--text is required');
+      const result = await continueCoordinatorRunV2(runId, { text, interactive: booleanFlag(args, 'interactive') });
+      render(args, result, (value) => {
+        const payload = value as Awaited<ReturnType<typeof continueCoordinatorRunV2>>;
+        return [
+          `Run: ${payload.run.id}`,
+          `Message: ${payload.message.id}`,
+          `Stage: ${payload.run.stage}`,
+          `State: ${payload.run.state}`,
+          `Continuation: ${payload.nextAction}`,
+          `Queued: ${payload.continuationQueued}`,
+        ].join('\n');
+      });
+      break;
+    }
+    case 'status': {
+      const runId = args.positional[0];
+      if (!runId) throw new Error('runId is required');
+      render(args, await getCoordinatorRunV2Status(runId), renderStatus);
+      break;
+    }
+    case 'logs': {
+      const runId = args.positional[0];
+      if (!runId) throw new Error('runId is required');
+      const logs = await listCoordinatorRunV2Logs(runId, { tail: numberFlag(args, 'tail') });
+      render(args, { runId, logs }, (value) => {
+        const payload = value as { runId: string; logs: Awaited<ReturnType<typeof listCoordinatorRunV2Logs>> };
+        return [`Run: ${payload.runId}`, ...payload.logs.map((log) => `${log.createdAt} ${log.level} ${log.event} ${log.message}`)].join('\n');
+      });
+      break;
+    }
+    default:
+      throw new Error(`Coordinator V2 CLI command "${command}" is not implemented yet`);
+  }
+}
+
+function parseArgs(values: string[]): ParsedArgs {
+  const positional: string[] = [];
+  const flags: ParsedArgs['flags'] = {};
+  for (let index = 0; index < values.length; index += 1) {
+    const value = values[index];
+    if (!value.startsWith('--')) {
+      positional.push(value);
+      continue;
+    }
+    const key = value.slice(2);
+    const next = values[index + 1];
+    if (!next || next.startsWith('--')) {
+      flags[key] = true;
+    } else {
+      flags[key] = next;
+      index += 1;
+    }
+  }
+  return { positional, flags };
+}
+
+function stringFlag(args: ParsedArgs, key: string): string | undefined {
+  const value = args.flags[key];
+  return typeof value === 'string' ? value : undefined;
+}
+
+function booleanFlag(args: ParsedArgs, key: string): boolean {
+  return args.flags[key] === true || args.flags[key] === 'true';
+}
+
+function numberFlag(args: ParsedArgs, key: string): number | undefined {
+  const value = stringFlag(args, key);
+  if (!value) return undefined;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function splitProviders(value?: string): string[] | undefined {
+  return value?.split(',').map((provider) => provider.trim()).filter(Boolean);
+}
+
+function render(args: ParsedArgs, value: unknown, textRenderer: (value: unknown) => string): void {
+  if (booleanFlag(args, 'json')) {
+    console.log(JSON.stringify(value, null, 2));
+  } else {
+    console.log(textRenderer(value));
+  }
+}
+
+function renderStatus(value: unknown): string {
+  const run = value as Awaited<ReturnType<typeof getCoordinatorRunV2Status>>;
+  return [
+    `Run: ${run.id}`,
+    `Stage: ${run.stage}`,
+    `State: ${run.state}`,
+    `Documents: ${run.documents.map((document) => `${document.type}:${document.contentPath}`).join(', ') || 'none'}`,
+    `Workers: ${run.workerTasks.map((task) => `${task.id}:${task.state}:${task.backendTaskId || 'no-backend'}`).join(', ') || 'none'}`,
+    `Backend Parent: ${run.backendMappings.find((mapping) => mapping.role === 'PARENT')?.backendTaskId || run.backendParentTaskId || 'none'}`,
+    `Provider: ${run.primaryProvider}`,
+    `Fallback: ${run.fallbackState}`,
+    `Final Report: ${run.finalReportDocumentId || 'none'}`,
+    `Errors: ${[run.errorCode, run.errorMessage].filter(Boolean).join(' ') || 'none'}`,
+  ].join('\n');
 }
 
 void main().catch((error) => {
