@@ -159,6 +159,31 @@ export default function MessageList({ onOpenArtifact }: { onOpenArtifact?: (arti
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, streamChunks]);
 
+  const currentTyping = currentThread ? typingAgents[currentThread.id] || [] : [];
+  const parentThreadId = currentThread?.parentThreadId || null;
+  const isWorkroom = currentThread?.type === 'WORKROOM';
+  const collaborationThreadId = parentThreadId || currentThread?.id || '';
+  const currentCollaborations = collaborationsByThread[collaborationThreadId] || [];
+  const currentWorkroomRun = isWorkroom
+    ? currentCollaborations.find((run) => run.workroomThreadId === currentThread?.id || run.id === currentThread?.collaborationId)
+    : null;
+  const pmMember = currentThread?.members.find((member) => {
+    const agent = agents.find((item) => item.id === member.userId);
+    return agent?.config?.role === 'PM';
+  }) || null;
+  const visibleMessages = useMemo(() => {
+    if (showWorkLog || !pmMember) {
+      return messages;
+    }
+
+    return messages.filter((message) => {
+      if (message.sender.type !== 'AGENT') {
+        return true;
+      }
+      return message.senderId === pmMember.userId;
+    });
+  }, [messages, pmMember?.userId, showWorkLog, isWorkroom]);
+
   if (!currentThread) {
     return (
       <div className="flex-1 flex items-center justify-center bg-[#f5f5f5]">
@@ -173,31 +198,6 @@ export default function MessageList({ onOpenArtifact }: { onOpenArtifact?: (arti
       </div>
     );
   }
-
-  const currentTyping = typingAgents[currentThread.id] || [];
-  const parentThreadId = currentThread.parentThreadId || null;
-  const isWorkroom = currentThread.type === 'WORKROOM';
-  const collaborationThreadId = parentThreadId || currentThread.id;
-  const currentCollaborations = collaborationsByThread[collaborationThreadId] || [];
-  const currentWorkroomRun = isWorkroom
-    ? currentCollaborations.find((run) => run.workroomThreadId === currentThread.id || run.id === currentThread.collaborationId)
-    : null;
-  const pmMember = currentThread.members.find((member) => {
-    const agent = agents.find((item) => item.id === member.userId);
-    return agent?.config?.role === 'PM';
-  });
-  const visibleMessages = useMemo(() => {
-    if (showWorkLog || !pmMember) {
-      return messages;
-    }
-
-    return messages.filter((message) => {
-      if (message.sender.type !== 'AGENT') {
-        return true;
-      }
-      return message.senderId === pmMember.userId;
-    });
-  }, [messages, pmMember?.userId, showWorkLog, isWorkroom]);
   const hiddenWorkLogCount = Math.max(0, messages.length - visibleMessages.length);
   const openWorkroom = (workroomThreadId: string | null) => {
     if (!workroomThreadId) {

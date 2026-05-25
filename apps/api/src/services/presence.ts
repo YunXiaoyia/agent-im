@@ -66,11 +66,48 @@ export interface PresenceSyncPayload {
 
 export const presenceRegistry = new PresenceRegistry();
 
+function hasSavedApiKey(parameters: string | null | undefined): boolean {
+  if (!parameters) {
+    return false;
+  }
+
+  try {
+    const parsed = JSON.parse(parameters);
+    return Boolean(parsed && typeof parsed.apiKey === 'string' && parsed.apiKey.length > 0);
+  } catch {
+    return false;
+  }
+}
+
+export async function syncAgentPresenceFromConfig(): Promise<void> {
+  const agents = await prisma.user.findMany({
+    where: { type: 'AGENT' },
+    select: {
+      id: true,
+      agentConfig: {
+        select: { parameters: true },
+      },
+    },
+  });
+
+  await Promise.all(
+    agents.map((agent) =>
+      prisma.user.update({
+        where: { id: agent.id },
+        data: {
+          status: hasSavedApiKey(agent.agentConfig?.parameters) ? UserStatus.ONLINE : UserStatus.OFFLINE,
+        },
+      })
+    )
+  );
+}
+
 export async function initializePresenceState(): Promise<void> {
   presenceRegistry.reset();
 
   await prisma.user.updateMany({
     where: {
+      type: { not: 'AGENT' },
       status: {
         not: UserStatus.OFFLINE,
       },
@@ -79,10 +116,16 @@ export async function initializePresenceState(): Promise<void> {
       status: UserStatus.OFFLINE,
     },
   });
+
+  await syncAgentPresenceFromConfig();
 }
 
-export function resolvePresenceStatus(userId: string): PresenceStatus {
-  return presenceRegistry.isOnline(userId) ? UserStatus.ONLINE : UserStatus.OFFLINE;
+export function resolvePresenceStatus(user: { id: string; type?: string; status?: string }): PresenceStatus {
+  if (user.type === 'AGENT' && user.status === UserStatus.ONLINE) {
+    return UserStatus.ONLINE;
+  }
+
+  return presenceRegistry.isOnline(user.id) ? UserStatus.ONLINE : UserStatus.OFFLINE;
 }
 
 export function buildPresenceSyncPayload(): PresenceSyncPayload {

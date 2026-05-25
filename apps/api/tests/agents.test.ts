@@ -21,12 +21,10 @@ async function registerAndLogin(username: string) {
 }
 
 async function loginAdmin() {
-  const res = await server.inject({
-    method: 'POST',
-    url: '/api/auth/login',
-    payload: { username: 'alice', password: 'password' },
-  });
-  return JSON.parse(res.payload).token;
+  const username = `admin_agent_${Date.now()}`;
+  const token = await registerAndLogin(username);
+  await prisma.user.update({ where: { username }, data: { isAdmin: true } });
+  return token;
 }
 
 describe('Agent API', () => {
@@ -103,6 +101,44 @@ describe('Agent API', () => {
     const body = JSON.parse(res.payload);
     expect(body.agent.nickname).toBe('After');
     expect(body.agent.config.role).toBe('QA');
+  });
+
+  it('PUT /api/agents/:id - should preserve saved API key when updating other parameters', async () => {
+    const createRes = await server.inject({
+      method: 'POST',
+      url: '/api/agents',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { username: `key_agent_${Date.now()}`, nickname: 'Key Agent', role: 'DEV' },
+    });
+    const { agent } = JSON.parse(createRes.payload);
+
+    const first = await server.inject({
+      method: 'PUT',
+      url: `/api/agents/${agent.id}`,
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        provider: 'ollama',
+        model: 'qwen2.5-coder',
+        parameters: { baseUrl: 'http://127.0.0.1:11434/v1', apiKey: 'saved-secret', stream: true },
+      },
+    });
+    expect(first.statusCode).toBe(200);
+    expect(JSON.parse(first.payload).agent.config.parameters.apiKey).toBe('***');
+
+    const second = await server.inject({
+      method: 'PUT',
+      url: `/api/agents/${agent.id}`,
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        model: 'qwen2.5-coder:latest',
+        parameters: { baseUrl: 'http://127.0.0.1:11434/v1', stream: false },
+      },
+    });
+    expect(second.statusCode).toBe(200);
+    expect(JSON.parse(second.payload).agent.config.parameters.apiKey).toBe('***');
+
+    const config = await prisma.agentConfig.findUnique({ where: { userId: agent.id } });
+    expect(JSON.parse(config!.parameters!).apiKey).toBe('saved-secret');
   });
 
   it('DELETE /api/agents/:id - should delete agent', async () => {

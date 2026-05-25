@@ -38,3 +38,7 @@ playwright-report/
 # OS
 .DS_Store
 Thumbs.db
+
+.specify/
+.agents/
+AGENTS.md

@@ -4,6 +4,7 @@ import { agentRegistry } from '../../services/agent-registry';
 import { agentRuntimeRegistry, createAgentRuntime } from '../../services/agent-runtime';
 import { registerDefaultMockSkills } from '../../services/skill-registry';
 import { createAuditLog } from '../../services/audit-log';
+import { syncAgentPresenceFromConfig } from '../../services/presence';
 
 function parseParameters(value: string | null | undefined): Record<string, unknown> | null {
   if (!value) return null;
@@ -17,6 +18,29 @@ function sanitizeParameters(parameters: Record<string, unknown> | null | undefin
     sanitized.apiKey = '***';
   }
   return sanitized;
+}
+
+function mergeAgentParameters(
+  existingValue: string | null | undefined,
+  nextParameters: Record<string, unknown> | null | undefined
+): string | null {
+  if (nextParameters === null) {
+    return null;
+  }
+
+  const existingParameters = parseParameters(existingValue) || {};
+  const merged = nextParameters ? { ...nextParameters } : {};
+  const existingApiKey = existingParameters.apiKey;
+
+  if (
+    typeof existingApiKey === 'string' &&
+    existingApiKey.length > 0 &&
+    (typeof merged.apiKey !== 'string' || merged.apiKey.length === 0 || merged.apiKey === '***')
+  ) {
+    merged.apiKey = existingApiKey;
+  }
+
+  return JSON.stringify(merged);
 }
 
 export async function agentRoutes(app: FastifyInstance) {
@@ -268,7 +292,10 @@ export async function agentRoutes(app: FastifyInstance) {
           provider: provider !== undefined ? provider : user.agentConfig.provider,
           model: model !== undefined ? model : user.agentConfig.model,
           systemPrompt: systemPrompt !== undefined ? systemPrompt : user.agentConfig.systemPrompt,
-          parameters: parameters !== undefined ? JSON.stringify(parameters) : user.agentConfig.parameters,
+          parameters:
+            parameters !== undefined
+              ? mergeAgentParameters(user.agentConfig.parameters, parameters)
+              : user.agentConfig.parameters,
         },
       });
     }
@@ -349,6 +376,7 @@ export async function agentRoutes(app: FastifyInstance) {
       }
       agentRegistry.unregister(id);
       agentRegistry.register(id, runtime.service, runtime.metadata);
+      await syncAgentPresenceFromConfig();
     }
 
     await createAuditLog({

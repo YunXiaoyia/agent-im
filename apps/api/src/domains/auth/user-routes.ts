@@ -10,13 +10,14 @@ function serializeUser(user: {
   nickname: string | null;
   type: string;
   createdAt: Date;
+  status: string;
 }) {
   return {
     id: user.id,
     username: user.username,
     nickname: user.nickname,
     type: user.type,
-    status: resolvePresenceStatus(user.id),
+    status: resolvePresenceStatus(user),
     createdAt: user.createdAt.toISOString(),
   };
 }
@@ -25,14 +26,17 @@ export async function userRoutes(app: FastifyInstance) {
   app.get('/', { preHandler: [(app as any).authenticate] }, async (request, reply) => {
     const { search } = request.query as any;
     const users = await prisma.user.findMany({
-      where: search
-        ? {
-            OR: [
-              { username: { contains: search as string } },
-              { nickname: { contains: search as string } },
-            ],
-          }
-        : undefined,
+      where: {
+        type: { not: 'SYSTEM' },
+        ...(search
+          ? {
+              OR: [
+                { username: { contains: search as string } },
+                { nickname: { contains: search as string } },
+              ],
+            }
+          : {}),
+      },
       orderBy: { createdAt: 'asc' },
     });
     return reply.send({
@@ -97,12 +101,11 @@ export async function userRoutes(app: FastifyInstance) {
 
   app.get('/online', { preHandler: [(app as any).authenticate] }, async (request, reply) => {
     const onlineUserIds = presenceRegistry.getOnlineUserIds();
-    if (onlineUserIds.length === 0) {
-      return reply.send({ users: [] });
-    }
-
     const users = await prisma.user.findMany({
-      where: { id: { in: onlineUserIds } },
+      where: {
+        type: { not: 'SYSTEM' },
+        OR: [{ id: { in: onlineUserIds } }, { type: 'AGENT', status: UserStatus.ONLINE }],
+      },
       orderBy: { createdAt: 'asc' },
     });
     return reply.send({
@@ -111,7 +114,7 @@ export async function userRoutes(app: FastifyInstance) {
         username: u.username,
         nickname: u.nickname,
         type: u.type,
-        status: UserStatus.ONLINE,
+        status: resolvePresenceStatus(u),
         createdAt: u.createdAt.toISOString(),
       })),
     });

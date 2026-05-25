@@ -137,12 +137,12 @@ export async function messageRoutes(app: FastifyInstance) {
     });
 
     const hasMore = messages.length > take;
-    const items = hasMore ? messages.slice(0, take) : messages;
+    const items = (hasMore ? messages.slice(0, take) : messages).reverse();
     const artifactMap = await listArtifactsForMessages(items.map((message) => message.id));
 
     return reply.send({
       messages: items.map((message) => buildMessageDto({ ...message, artifacts: artifactMap[message.id] || [] })),
-      nextCursor: hasMore ? items[items.length - 1].id : null,
+      nextCursor: hasMore ? messages[take - 1].id : null,
     });
   });
 }

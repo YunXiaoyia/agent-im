@@ -319,6 +319,7 @@ describe('Message API', () => {
     expect(res.statusCode).toBe(200);
     const body = JSON.parse(res.payload);
     expect(body.messages.length).toBe(3);
+    expect(body.messages.map((message: any) => message.content)).toEqual(['Message 2', 'Message 3', 'Message 4']);
     expect(body.nextCursor).toBeDefined();
   });
 

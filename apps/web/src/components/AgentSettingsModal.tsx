@@ -59,10 +59,15 @@ const defaultApiKeyEnvs = new Set(
     .map((defaults) => defaults.apiKeyEnv)
     .filter(Boolean)
 );
+const savedApiKeyMask = '•••••••• 已保存';
 
 function getStringParam(agent: Agent | null, key: string): string {
   const value = agent?.config?.parameters?.[key];
   return typeof value === 'string' && value !== '***' ? value : '';
+}
+
+function hasSavedApiKey(agent: Agent | null): boolean {
+  return agent?.config?.parameters?.apiKey === '***';
 }
 
 function getNumberParam(agent: Agent | null, key: string): string {
@@ -109,6 +114,28 @@ export default function AgentSettingsModal({ onClose }: AgentSettingsModalProps)
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
+  const refreshAgents = async () => {
+    const [agentsRes, usersRes] = await Promise.all([
+      agentApi.list(),
+      userApi.list(),
+    ]);
+    setAgents(agentsRes.data.agents || []);
+    setUsers(usersRes.data.users || []);
+  };
+
+  useEffect(() => {
+    refreshAgents().catch((err) => {
+      setError(err.response?.data?.error || '加载智能体配置失败');
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!agents.length) return;
+    if (!selectedId || !agents.some((agent) => agent.id === selectedId)) {
+      setSelectedId(agents[0].id);
+    }
+  }, [agents, selectedId]);
+
   useEffect(() => {
     if (!selectedAgent) return;
     setNickname(selectedAgent.nickname || selectedAgent.username);
@@ -118,13 +145,13 @@ export default function AgentSettingsModal({ onClose }: AgentSettingsModalProps)
     setSystemPrompt(selectedAgent.config?.systemPrompt || '');
     setBaseUrl(getStringParam(selectedAgent, 'baseUrl'));
     setApiKeyEnv(getStringParam(selectedAgent, 'apiKeyEnv'));
-    setApiKey('');
+    setApiKey(hasSavedApiKey(selectedAgent) ? savedApiKeyMask : '');
     setTemperature(getNumberParam(selectedAgent, 'temperature'));
     setMaxTokens(getNumberParam(selectedAgent, 'maxTokens'));
     setStream(getBooleanParam(selectedAgent, 'stream', true));
     setStatus('');
     setError('');
-  }, [selectedAgent?.id]);
+  }, [selectedAgent]);
 
   const isMock = provider === 'mock';
 
@@ -133,19 +160,10 @@ export default function AgentSettingsModal({ onClose }: AgentSettingsModalProps)
     const parameters: Record<string, unknown> = { stream };
     if (baseUrl.trim()) parameters.baseUrl = baseUrl.trim();
     if (apiKeyEnv.trim()) parameters.apiKeyEnv = apiKeyEnv.trim();
-    if (apiKey.trim()) parameters.apiKey = apiKey.trim();
+    if (apiKey.trim() && apiKey.trim() !== savedApiKeyMask) parameters.apiKey = apiKey.trim();
     if (temperature.trim()) parameters.temperature = Number(temperature);
     if (maxTokens.trim()) parameters.maxTokens = Number(maxTokens);
     return parameters;
-  };
-
-  const refreshAgents = async () => {
-    const [agentsRes, usersRes] = await Promise.all([
-      agentApi.list(),
-      userApi.list(),
-    ]);
-    setAgents(agentsRes.data.agents || []);
-    setUsers(usersRes.data.users || []);
   };
 
   const handleHealth = async () => {
@@ -167,11 +185,13 @@ export default function AgentSettingsModal({ onClose }: AgentSettingsModalProps)
     setError('');
     setStatus('');
     try {
-      if (apiKey.trim() && !isByteString(apiKey.trim())) {
+      const nextApiKey = apiKey.trim();
+      const shouldValidateApiKey = Boolean(nextApiKey && nextApiKey !== savedApiKeyMask);
+      if (shouldValidateApiKey && !isByteString(nextApiKey)) {
         setError('API Key 只能填写密钥本身，不能包含中文或整段说明文字');
         return;
       }
-      if (apiKey.trim() && (apiKey.trim() === model.trim() || looksLikeUrl(apiKey))) {
+      if (shouldValidateApiKey && (nextApiKey === model.trim() || looksLikeUrl(nextApiKey))) {
         setError('API Key 不能填写模型名或接口地址；如果使用 .env，请把 API Key 输入框留空');
         return;
       }
@@ -326,9 +346,15 @@ export default function AgentSettingsModal({ onClose }: AgentSettingsModalProps)
               <input
                 type="password"
                 value={apiKey}
+                onFocus={() => {
+                  if (apiKey === savedApiKeyMask) setApiKey('');
+                }}
+                onBlur={() => {
+                  if (!apiKey.trim() && hasSavedApiKey(selectedAgent)) setApiKey(savedApiKeyMask);
+                }}
                 onChange={(event) => setApiKey(event.target.value)}
                 className="w-full px-3 py-2.5 text-xs border border-[#dee0e3] rounded-xl focus:outline-none focus:border-[#3370ff] focus:ring-2 focus:ring-[#3370ff]/20 transition-all placeholder-[#c5c7ca]"
-                placeholder="留空则不覆盖"
+                placeholder={hasSavedApiKey(selectedAgent) ? '已保存，输入新 Key 可替换' : '留空则不设置'}
               />
             </label>
 

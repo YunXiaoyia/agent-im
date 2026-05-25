@@ -295,6 +295,10 @@ export interface Agent {
   skills: { id: string; name: string; description: string | null; handler: string; createdAt: string }[];
 }
 
+function sortMessagesByCreatedAt(messages: Message[]): Message[] {
+  return [...messages].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+}
+
 export const useChatStore = create<ChatState>((set) => ({
   threads: [],
   currentThread: null,
@@ -341,18 +345,18 @@ export const useChatStore = create<ChatState>((set) => ({
       messages: state.currentThread?.id === threadId ? [] : state.messages,
     })),
   setCurrentThread: (thread) => set({ currentThread: thread, messages: [] }),
-  setMessages: (messages) => set({ messages }),
-  addMessage: (message) => set((state) => ({ messages: [...state.messages, message] })),
+  setMessages: (messages) => set({ messages: sortMessagesByCreatedAt(messages) }),
+  addMessage: (message) => set((state) => ({ messages: sortMessagesByCreatedAt([...state.messages, message]) })),
   upsertMessage: (message) =>
     set((state) => {
       const existingIndex = state.messages.findIndex((item) => item.id === message.id);
       if (existingIndex === -1) {
-        return { messages: [...state.messages, message] };
+        return { messages: sortMessagesByCreatedAt([...state.messages, message]) };
       }
 
       const next = [...state.messages];
       next[existingIndex] = message;
-      return { messages: next };
+      return { messages: sortMessagesByCreatedAt(next) };
     }),
   updateMessage: (messageId, content) =>
     set((state) => ({
