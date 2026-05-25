@@ -14,11 +14,11 @@
 
 **Purpose**: Prepare package scripts, directories, and test fixtures required by all V2 stories.
 
-- [ ] T001 Create V2 source directories in `apps/api/src/domains/coordinator-v2/`, `apps/api/src/cli/`, and `apps/api/src/services/coordinator-v2/`
-- [ ] T002 Add root `v2:run`, `v2:continue`, `v2:status`, `v2:logs`, `v2:answer`, `v2:cancel`, `v2:report`, `v2:providers`, and `v2:provider-health` scripts in `package.json`
-- [ ] T003 Add matching API package CLI scripts that call `tsx src/cli/coordinator-v2.ts` in `apps/api/package.json`
-- [ ] T004 [P] Create mock V2 test fixture helpers in `apps/api/tests/helpers/coordinatorV2Harness.ts`
-- [ ] T005 [P] Create V2 contract test fixture data in `apps/api/tests/fixtures/coordinator-v2.ts`
+- [X] T001 Create V2 source directories in `apps/api/src/domains/coordinator-v2/`, `apps/api/src/cli/`, and `apps/api/src/services/coordinator-v2/`
+- [X] T002 Add root `v2:run`, `v2:continue`, `v2:status`, `v2:logs`, `v2:answer`, `v2:cancel`, `v2:report`, `v2:providers`, and `v2:provider-health` scripts in `package.json`
+- [X] T003 Add matching API package CLI scripts that call `tsx src/cli/coordinator-v2.ts` in `apps/api/package.json`
+- [X] T004 [P] Create mock V2 test fixture helpers in `apps/api/tests/helpers/coordinatorV2Harness.ts`
+- [X] T005 [P] Create V2 contract test fixture data in `apps/api/tests/fixtures/coordinator-v2.ts`
 
 **Phase Commit**: After T001-T005 pass basic validation, commit with a Chinese message such as `准备 V2 执行底座目录和脚本`.
 

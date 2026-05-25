@@ -9,7 +9,16 @@
     "test": "pnpm --filter api --filter web test",
     "test:e2e": "pnpm --filter e2e test",
     "typecheck": "pnpm -r typecheck",
-    "lint": "pnpm -r lint"
+    "lint": "pnpm -r lint",
+    "v2:run": "pnpm --filter api v2:run",
+    "v2:continue": "pnpm --filter api v2:continue",
+    "v2:status": "pnpm --filter api v2:status",
+    "v2:logs": "pnpm --filter api v2:logs",
+    "v2:answer": "pnpm --filter api v2:answer",
+    "v2:cancel": "pnpm --filter api v2:cancel",
+    "v2:report": "pnpm --filter api v2:report",
+    "v2:providers": "pnpm --filter api v2:providers",
+    "v2:provider-health": "pnpm --filter api v2:provider-health"
   },
   "devDependencies": {
     "@playwright/test": "^1.60.0",

@@ -12,7 +12,16 @@
     "typecheck": "tsc --noEmit",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
-    "prisma:seed": "tsx prisma/seed.ts"
+    "prisma:seed": "tsx prisma/seed.ts",
+    "v2:run": "tsx src/cli/coordinator-v2.ts run",
+    "v2:continue": "tsx src/cli/coordinator-v2.ts continue",
+    "v2:status": "tsx src/cli/coordinator-v2.ts status",
+    "v2:logs": "tsx src/cli/coordinator-v2.ts logs",
+    "v2:answer": "tsx src/cli/coordinator-v2.ts answer",
+    "v2:cancel": "tsx src/cli/coordinator-v2.ts cancel",
+    "v2:report": "tsx src/cli/coordinator-v2.ts report",
+    "v2:providers": "tsx src/cli/coordinator-v2.ts providers",
+    "v2:provider-health": "tsx src/cli/coordinator-v2.ts provider-health"
   },
   "dependencies": {
     "@agent-im/shared": "workspace:*",
