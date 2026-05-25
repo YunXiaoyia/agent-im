@@ -18,6 +18,14 @@ function apiCli(command: string, args: string[]) {
   });
 }
 
+function rootCli(script: string, args: string[]) {
+  return execFileSync('pnpm', ['--silent', '--filter', 'api', script, ...args], {
+    cwd: process.cwd().replace(/\/apps\/api$/, ''),
+    encoding: 'utf8',
+    env: { ...process.env, NODE_ENV: 'test', VITEST: '1' },
+  });
+}
+
 describe('Coordinator V2 CLI US1', () => {
   it('prints required JSON fields for run, continue, status, and logs', () => {
     const created = JSON.parse(
@@ -80,5 +88,14 @@ describe('Coordinator V2 CLI US1', () => {
 
     const report = JSON.parse(apiCli('report', [run.id, '--json']));
     expect(report.workerSummaries.map((worker: any) => worker.state)).toContain('CANCELED');
+  });
+
+  it('prints provider list and provider health without secrets', () => {
+    const providers = JSON.parse(rootCli('v2:providers', ['--json']));
+    expect(providers.providers.map((provider: any) => provider.provider)).toEqual(expect.arrayContaining(['mock', 'qwen', 'deepseek']));
+
+    const health = JSON.parse(rootCli('v2:provider-health', ['qwen', '--model', 'qwen-plus', '--json']));
+    expect(health.provider).toBe('qwen');
+    expect(JSON.stringify(health)).not.toMatch(/DASHSCOPE_API_KEY|sk-/);
   });
 });

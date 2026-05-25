@@ -7,6 +7,7 @@ import {
   answerHumanGateV2,
   cancelCoordinatorRunV2,
 } from '../services/coordinator-v2/coordinator-v2-service';
+import { getCoordinatorV2ProviderHealth, listCoordinatorV2Providers } from '../services/coordinator-v2/provider-policy';
 
 interface ParsedArgs {
   positional: string[];
@@ -116,6 +117,30 @@ async function main() {
           `State: ${payload.state}`,
           `Canceled Tasks: ${payload.workerTasks.filter((task) => task.state === 'CANCELED').map((task) => task.id).join(', ') || 'none'}`,
           `Partial Report: ${payload.finalReportDocumentId || 'none'}`,
+        ].join('\n');
+      });
+      break;
+    }
+    case 'providers': {
+      const payload = { providers: listCoordinatorV2Providers() };
+      render(args, payload, (value) => {
+        const list = (value as typeof payload).providers;
+        return list.map((provider) => `${provider.provider}\t${provider.runtime}\t${provider.defaultModels.join(',') || 'no-models'}`).join('\n');
+      });
+      break;
+    }
+    case 'provider-health': {
+      const provider = args.positional[0];
+      if (!provider) throw new Error('provider is required');
+      const health = getCoordinatorV2ProviderHealth(provider, stringFlag(args, 'model'));
+      render(args, health, (value) => {
+        const payload = value as ReturnType<typeof getCoordinatorV2ProviderHealth>;
+        return [
+          `Provider: ${payload.provider}`,
+          `Model: ${payload.model}`,
+          `Available: ${payload.available}`,
+          `Adapter: ${payload.adapterId}`,
+          `Unavailable: ${payload.unavailableReason || 'none'}`,
         ].join('\n');
       });
       break;

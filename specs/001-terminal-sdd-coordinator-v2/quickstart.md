@@ -138,6 +138,16 @@ Expected:
 - Missing keys report a provider-scoped unavailable reason.
 - No secret value appears in stdout, stderr, API response, or persisted logs.
 
+Record manual evidence without secrets:
+
+- Provider id and model.
+- Command timestamp.
+- `available` boolean.
+- Adapter id.
+- Capability model list.
+- Redacted unavailable reason or redacted error, if unavailable.
+- A short invoke result summary when a real Worker invoke is manually exercised.
+
 ## Explicit Fallback Manual Check
 
 Without fallback:

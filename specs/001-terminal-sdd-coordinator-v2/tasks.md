@@ -192,21 +192,21 @@
 
 ### Tests for User Story 5
 
-- [ ] T081 [P] [US5] Add provider list and health API tests for mock, qwen, and deepseek in `apps/api/tests/coordinator-v2-provider.test.ts`
-- [ ] T082 [P] [US5] Add missing-key redaction tests for Qwen and DeepSeek in `apps/api/tests/coordinator-v2-provider.test.ts`
-- [ ] T083 [P] [US5] Add explicit fallback disabled/enabled tests in `apps/api/tests/coordinator-v2-provider.test.ts`
-- [ ] T084 [P] [US5] Add Worker invoke provider-selection tests for mock, qwen, and deepseek adapters in `apps/api/tests/coordinator-v2-provider.test.ts`
-- [ ] T085 [P] [US5] Add CLI tests for `v2:providers` and `v2:provider-health` in `apps/api/tests/coordinator-v2-cli.test.ts`
+- [X] T081 [P] [US5] Add provider list and health API tests for mock, qwen, and deepseek in `apps/api/tests/coordinator-v2-provider.test.ts`
+- [X] T082 [P] [US5] Add missing-key redaction tests for Qwen and DeepSeek in `apps/api/tests/coordinator-v2-provider.test.ts`
+- [X] T083 [P] [US5] Add explicit fallback disabled/enabled tests in `apps/api/tests/coordinator-v2-provider.test.ts`
+- [X] T084 [P] [US5] Add Worker invoke provider-selection tests for mock, qwen, and deepseek adapters in `apps/api/tests/coordinator-v2-provider.test.ts`
+- [X] T085 [P] [US5] Add CLI tests for `v2:providers` and `v2:provider-health` in `apps/api/tests/coordinator-v2-cli.test.ts`
 
 ### Implementation for User Story 5
 
-- [ ] T086 [US5] Implement provider listing DTOs using existing `agentRuntimeRegistry` in `apps/api/src/services/coordinator-v2/provider-policy.ts`
-- [ ] T087 [US5] Implement Qwen and DeepSeek provider health response mapping with redacted unavailable reasons in `apps/api/src/services/coordinator-v2/provider-policy.ts`
-- [ ] T088 [US5] Enforce V2 explicit fallback policy during run and task provider selection in `apps/api/src/services/coordinator-v2/provider-policy.ts`
-- [ ] T089 [US5] Persist provider usage and fallback events in `RunLogV2` through `apps/api/src/services/coordinator-v2/coordinator-v2-logs.ts`
-- [ ] T090 [US5] Implement providers and provider-health API handlers in `apps/api/src/domains/coordinator-v2/routes.ts`
-- [ ] T091 [US5] Implement `pnpm v2:providers` and `pnpm v2:provider-health` CLI commands in `apps/api/src/cli/coordinator-v2.ts`
-- [ ] T092 [US5] Document manual Qwen/DeepSeek health and invoke acceptance evidence fields in `specs/001-terminal-sdd-coordinator-v2/quickstart.md`
+- [X] T086 [US5] Implement provider listing DTOs using existing `agentRuntimeRegistry` in `apps/api/src/services/coordinator-v2/provider-policy.ts`
+- [X] T087 [US5] Implement Qwen and DeepSeek provider health response mapping with redacted unavailable reasons in `apps/api/src/services/coordinator-v2/provider-policy.ts`
+- [X] T088 [US5] Enforce V2 explicit fallback policy during run and task provider selection in `apps/api/src/services/coordinator-v2/provider-policy.ts`
+- [X] T089 [US5] Persist provider usage and fallback events in `RunLogV2` through `apps/api/src/services/coordinator-v2/coordinator-v2-logs.ts`
+- [X] T090 [US5] Implement providers and provider-health API handlers in `apps/api/src/domains/coordinator-v2/routes.ts`
+- [X] T091 [US5] Implement `pnpm v2:providers` and `pnpm v2:provider-health` CLI commands in `apps/api/src/cli/coordinator-v2.ts`
+- [X] T092 [US5] Document manual Qwen/DeepSeek health and invoke acceptance evidence fields in `specs/001-terminal-sdd-coordinator-v2/quickstart.md`
 
 **Checkpoint**: User Story 5 is independently functional for provider health, Worker invoke selection, and explicit fallback observability.
 
