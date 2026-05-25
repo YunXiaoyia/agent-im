@@ -1,0 +1,161 @@
+# Quickstart: Terminal-First SDD Coordinator Execution V2
+
+This quickstart defines expected validation flows for implementation.
+
+## Setup
+
+```bash
+pnpm install
+pnpm --filter @agent-im/shared build
+pnpm --filter api prisma:generate
+pnpm --filter api prisma:migrate
+```
+
+The default automated path uses mock provider and mock execution backend.
+
+## Mock Run Happy Path
+
+```bash
+pnpm v2:run --question "Create a small SDD plan for a mock feature" --backend mock --providers mock
+pnpm v2:status <runId>
+pnpm v2:logs <runId>
+pnpm v2:report <runId>
+```
+
+Expected:
+
+- Run id is printed.
+- Stage and state are visible.
+- Spec, plan, tasks, and final report documents are discoverable.
+- Worker tasks include local ids and backend task ids.
+- Provider usage shows `mock`.
+- Final report is synthesized by Coordinator.
+
+## Mock Parallel Worker Path
+
+```bash
+pnpm v2:run --question "Plan three independent mock tasks and validate them" --backend mock --providers mock
+pnpm v2:status <runId> --json
+```
+
+Expected:
+
+- At least three Worker tasks exist.
+- At least two independent Worker tasks show queued/running overlap before review.
+- Validation task uses a different worker identity than implementation task unless an override reason is recorded.
+
+## Mock Partial Failure Path
+
+Use the implementation's mock fixture flag or seeded test scenario for one successful Worker and one failing Worker.
+
+```bash
+pnpm v2:run --question "Mock partial failure scenario" --backend mock --providers mock
+pnpm v2:status <runId>
+pnpm v2:report <runId>
+```
+
+Expected:
+
+- Run enters `PARTIAL`.
+- Successful Worker result is retained.
+- Failed Worker reason is visible.
+- Report identifies partial status and residual risk.
+
+## Mock Human Gate Continuation
+
+Use the implementation's mock fixture flag or seeded test scenario for missing information.
+
+```bash
+pnpm v2:run --question "Mock missing information gate" --backend mock --providers mock
+pnpm v2:status <runId>
+pnpm v2:answer <runId> <gateId> --text "Use option A and continue"
+pnpm v2:status <runId>
+```
+
+Expected:
+
+- Open gate is visible with question/context.
+- Answer is persisted.
+- Run continues without duplicating completed Worker tasks.
+
+## Mock Cancellation
+
+```bash
+pnpm v2:run --question "Mock long running task" --backend mock --providers mock
+pnpm v2:cancel <runId> --reason "operator requested stop"
+pnpm v2:status <runId>
+pnpm v2:report <runId>
+```
+
+Expected:
+
+- Run enters `CANCELED`.
+- Unfinished Worker tasks are `CANCELED` or terminally stopped.
+- Completed outputs remain visible.
+
+## Provider Health Manual Acceptance
+
+Qwen:
+
+```bash
+export DASHSCOPE_API_KEY=...
+pnpm v2:provider-health qwen --model qwen-plus
+```
+
+DeepSeek:
+
+```bash
+export DEEPSEEK_API_KEY=...
+pnpm v2:provider-health deepseek --model deepseek-chat
+```
+
+Expected:
+
+- Valid keys report provider availability and capabilities.
+- Missing keys report a provider-scoped unavailable reason.
+- No secret value appears in stdout, stderr, API response, or persisted logs.
+
+## Explicit Fallback Manual Check
+
+Without fallback:
+
+```bash
+pnpm v2:run --question "Provider failure check" --providers qwen,deepseek --backend mock
+```
+
+Expected:
+
+- If Qwen is unavailable, the run blocks or fails without silently switching.
+
+With fallback:
+
+```bash
+pnpm v2:run --question "Provider fallback check" --providers qwen,deepseek --backend mock --allow-fallback
+pnpm v2:status <runId>
+pnpm v2:logs <runId>
+```
+
+Expected:
+
+- Any fallback event lists original provider, fallback provider, reason, task id, and time.
+
+## Regression Gates
+
+Run before completion:
+
+```bash
+pnpm --filter @agent-im/shared typecheck
+pnpm --filter api typecheck
+pnpm --filter api test
+pnpm --filter web test
+pnpm typecheck
+```
+
+Existing flows that must remain green:
+
+- IM message send.
+- @Agent mention dispatch.
+- A2A handoff depth behavior.
+- Legacy `CollaborationRun` creation, status, cancellation, workroom, and workspace tests.
+- Provider runtime tests for mock and OpenAI-compatible adapters.
+- Security tests covering secret redaction and protected operations.
