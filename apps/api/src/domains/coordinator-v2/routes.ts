@@ -9,6 +9,7 @@ import {
   getCoordinatorRunV2Report,
   listCoordinatorRunV2Logs,
   answerHumanGateV2,
+  cancelCoordinatorRunV2,
 } from '../../services/coordinator-v2/coordinator-v2-service';
 
 export async function registerCoordinatorV2Routes(app: FastifyInstance) {
@@ -104,6 +105,28 @@ export async function registerCoordinatorV2Routes(app: FastifyInstance) {
     }
   });
 
+  app.post('/runs/:runId/cancel', { preHandler: [(app as any).authenticate] }, async (request, reply) => {
+    const parsed = cancelRunSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return sendCoordinatorV2Error(reply, 400, {
+        code: 'INVALID_REQUEST',
+        message: parsed.error.issues[0]?.message || 'Invalid request',
+      });
+    }
+
+    try {
+      const { runId } = request.params as { runId: string };
+      return reply.send({
+        run: await cancelCoordinatorRunV2(runId, {
+          reason: parsed.data.reason,
+          canceledById: (request as any).user?.userId ?? null,
+        }),
+      });
+    } catch (error) {
+      return sendUnknownCoordinatorV2Error(reply, error);
+    }
+  });
+
   app.get('/providers', { preHandler: [(app as any).authenticate] }, async () => ({
     providers: listCoordinatorV2Providers(),
   }));
@@ -123,7 +146,7 @@ const createRunSchema = z.object({
   interactive: z.boolean().optional(),
   idempotencyKey: z.string().min(1).optional(),
   timeoutMs: z.number().int().positive().optional(),
-  mockScenario: z.enum(['success', 'backend-unavailable', 'timeout', 'partial-failure', 'conflict', 'gate']).optional(),
+  mockScenario: z.enum(['success', 'backend-unavailable', 'timeout', 'partial-failure', 'conflict', 'gate', 'long-running']).optional(),
 });
 
 const continueRunSchema = z.object({
@@ -133,6 +156,10 @@ const continueRunSchema = z.object({
 
 const answerGateSchema = z.object({
   text: z.string().min(1),
+});
+
+const cancelRunSchema = z.object({
+  reason: z.string().min(1).optional(),
 });
 
 const logsQuerySchema = z.object({

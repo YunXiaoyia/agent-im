@@ -165,18 +165,18 @@
 
 ### Tests for User Story 4
 
-- [ ] T072 [P] [US4] Add cancellation service tests for queued/running Worker tasks in `apps/api/tests/coordinator-v2.test.ts`
-- [ ] T073 [P] [US4] Add backend cancellation attempt tests in `apps/api/tests/coordinator-v2-backend.test.ts`
-- [ ] T074 [P] [US4] Add cancel-vs-timeout reporting tests in `apps/api/tests/coordinator-v2.test.ts`
-- [ ] T075 [P] [US4] Add CLI tests for `v2:cancel` and canceled report output in `apps/api/tests/coordinator-v2-cli.test.ts`
+- [X] T072 [P] [US4] Add cancellation service tests for queued/running Worker tasks in `apps/api/tests/coordinator-v2.test.ts`
+- [X] T073 [P] [US4] Add backend cancellation attempt tests in `apps/api/tests/coordinator-v2-backend.test.ts`
+- [X] T074 [P] [US4] Add cancel-vs-timeout reporting tests in `apps/api/tests/coordinator-v2.test.ts`
+- [X] T075 [P] [US4] Add CLI tests for `v2:cancel` and canceled report output in `apps/api/tests/coordinator-v2-cli.test.ts`
 
 ### Implementation for User Story 4
 
-- [ ] T076 [US4] Implement `cancelCoordinatorRunV2` service logic and terminal state transitions in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
-- [ ] T077 [US4] Implement best-effort backend cancellation loop and cancellation logs in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
-- [ ] T078 [US4] Preserve completed outputs, timed-out task reasons, and canceled task reasons in cancellation reports in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
-- [ ] T079 [US4] Implement cancel API handler in `apps/api/src/domains/coordinator-v2/routes.ts`
-- [ ] T080 [US4] Implement `pnpm v2:cancel` CLI command and canceled/partial report rendering in `apps/api/src/cli/coordinator-v2.ts`
+- [X] T076 [US4] Implement `cancelCoordinatorRunV2` service logic and terminal state transitions in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
+- [X] T077 [US4] Implement best-effort backend cancellation loop and cancellation logs in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
+- [X] T078 [US4] Preserve completed outputs, timed-out task reasons, and canceled task reasons in cancellation reports in `apps/api/src/services/coordinator-v2/coordinator-v2-service.ts`
+- [X] T079 [US4] Implement cancel API handler in `apps/api/src/domains/coordinator-v2/routes.ts`
+- [X] T080 [US4] Implement `pnpm v2:cancel` CLI command and canceled/partial report rendering in `apps/api/src/cli/coordinator-v2.ts`
 
 **Checkpoint**: User Story 4 is independently functional for terminal cancellation and recovery reporting.
 

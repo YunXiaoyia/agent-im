@@ -61,7 +61,7 @@ export interface AnswerHumanGateV2Result {
   continuationQueued: boolean;
 }
 
-type MockScenario = 'success' | 'backend-unavailable' | 'timeout' | 'partial-failure' | 'conflict' | 'gate';
+type MockScenario = 'success' | 'backend-unavailable' | 'timeout' | 'partial-failure' | 'conflict' | 'gate' | 'long-running';
 
 export async function createCoordinatorRunV2(input: CreateCoordinatorRunV2Request & { createdById?: string | null }): Promise<CreateCoordinatorRunV2Result> {
   const question = input.question.trim();
@@ -272,6 +272,68 @@ export async function answerHumanGateV2(runId: string, gateId: string, input: { 
   return { run, gate: answeredGate, continuationQueued: false };
 }
 
+export async function cancelCoordinatorRunV2(runId: string, input: { reason?: string; canceledById?: string | null } = {}): Promise<CoordinatorRunV2DTO> {
+  const row = await findCoordinatorRunV2Row(runId);
+  if (!row) {
+    throw Object.assign(new Error('Run not found'), { code: 'RUN_NOT_FOUND', statusCode: 404 });
+  }
+  if (['CANCELED', 'TIMED_OUT', 'FAILED'].includes(row.state)) {
+    return getRequiredRun(runId);
+  }
+
+  const reason = input.reason || 'Canceled by operator';
+  const mappings = await prisma.$queryRaw<Array<{ backend: string; backendTaskId: string; status: string }>>`
+    SELECT backend, backendTaskId, status FROM hermes_backend_task_mappings
+    WHERE runId = ${runId} AND status NOT IN ('COMPLETED', 'FAILED', 'CANCELED', 'TIMED_OUT')
+  `;
+  for (const mapping of mappings) {
+    let success = false;
+    let message = 'Backend cancellation skipped';
+    try {
+      const backend = executionBackendRegistry.get(mapping.backend as any);
+      const result = await backend.cancel(mapping.backendTaskId, reason);
+      success = result.success;
+      message = result.message;
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    await createRunLogV2({
+      id: `log_v2_${randomUUID()}`,
+      runId,
+      backendTaskId: mapping.backendTaskId,
+      stage: row.stage,
+      level: success ? 'INFO' : 'WARN',
+      event: 'coordinator_v2.backend.cancel_attempted',
+      message,
+      metadata: { backend: mapping.backend, success, reason },
+    });
+  }
+
+  await prisma.$executeRaw`
+    UPDATE worker_tasks_v2
+    SET state = ${WorkerTaskV2State.CANCELED}, failureReason = ${reason}, finishedAt = ${new Date()}, updatedAt = ${new Date()}
+    WHERE runId = ${runId} AND state NOT IN ('COMPLETED', 'FAILED', 'BLOCKED', 'TIMED_OUT', 'CANCELED')
+  `;
+  await prisma.$executeRaw`
+    UPDATE coordinator_runs_v2
+    SET state = ${CoordinatorRunV2State.CANCELED}, canceledById = ${input.canceledById ?? null},
+        canceledAt = ${new Date()}, finishedAt = COALESCE(finishedAt, ${new Date()}), updatedAt = ${new Date()}
+    WHERE id = ${runId}
+  `;
+  await createRunLogV2({
+    id: `log_v2_${randomUUID()}`,
+    runId,
+    stage: row.stage,
+    event: 'coordinator_v2.run.canceled',
+    message: 'Coordinator V2 run canceled',
+    metadata: { reason },
+  });
+
+  const run = await getRequiredRun(runId);
+  emitCoordinatorV2Update(run, ['run', 'task', 'report']);
+  return run;
+}
+
 async function getRequiredRun(runId: string): Promise<CoordinatorRunV2DTO> {
   const run = await getCoordinatorRunV2DTO(runId);
   if (!run) {
@@ -396,7 +458,12 @@ async function generateInitialMockWorkflow(
     const snapshotIndex = snapshots.indexOf(snapshot);
     const forcedTimeout = options.scenario === 'timeout' && snapshot.role === 'WORKER' && snapshotIndex === 0;
     const forcedFailure = options.scenario === 'partial-failure' && snapshot.role === 'WORKER' && snapshotIndex === 1;
-    const state = forcedTimeout
+    const longRunning = options.scenario === 'long-running';
+    const state = longRunning
+      ? snapshotIndex === 0
+        ? WorkerTaskV2State.COMPLETED
+        : WorkerTaskV2State.RUNNING
+      : forcedTimeout
       ? transitionWorkerOnTimeout({ startedAt: new Date(Date.now() - (options.timeoutMs ?? 1) - 1), timeoutMs: options.timeoutMs ?? 1 }) || 'TIMED_OUT'
       : forcedFailure
         ? WorkerTaskV2State.FAILED
@@ -426,6 +493,13 @@ async function generateInitialMockWorkflow(
   });
 
   await synthesizeFinalReport(runId, question);
+  if (options.scenario === 'long-running') {
+    await prisma.$executeRaw`
+      UPDATE coordinator_runs_v2
+      SET state = ${CoordinatorRunV2State.RUNNING}, stage = ${'RUNNING'}, finishedAt = NULL, updatedAt = ${new Date()}
+      WHERE id = ${runId}
+    `;
+  }
   if (options.scenario === 'conflict') {
     await openHumanGate(runId, {
       type: HumanGateV2Type.CONFLICT,

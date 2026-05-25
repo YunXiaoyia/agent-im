@@ -5,6 +5,7 @@ import {
   getCoordinatorRunV2Report,
   listCoordinatorRunV2Logs,
   answerHumanGateV2,
+  cancelCoordinatorRunV2,
 } from '../services/coordinator-v2/coordinator-v2-service';
 
 interface ParsedArgs {
@@ -100,6 +101,21 @@ async function main() {
           `Gate Status: ${payload.gate.status}`,
           `State: ${payload.run.state}`,
           `Continuation Queued: ${payload.continuationQueued}`,
+        ].join('\n');
+      });
+      break;
+    }
+    case 'cancel': {
+      const runId = args.positional[0];
+      if (!runId) throw new Error('runId is required');
+      const run = await cancelCoordinatorRunV2(runId, { reason: stringFlag(args, 'reason') });
+      render(args, run, (value) => {
+        const payload = value as Awaited<ReturnType<typeof cancelCoordinatorRunV2>>;
+        return [
+          `Run: ${payload.id}`,
+          `State: ${payload.state}`,
+          `Canceled Tasks: ${payload.workerTasks.filter((task) => task.state === 'CANCELED').map((task) => task.id).join(', ') || 'none'}`,
+          `Partial Report: ${payload.finalReportDocumentId || 'none'}`,
         ].join('\n');
       });
       break;

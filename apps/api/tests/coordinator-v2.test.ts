@@ -293,3 +293,90 @@ describe('Coordinator V2 US3 partial failure, conflicts, and human gates', () =>
     expect(logsText).not.toContain('sk-test-secret-value');
   });
 });
+
+describe('Coordinator V2 US4 cancellation and recovery reporting', () => {
+  let token: string;
+
+  beforeAll(async () => {
+    token = await registerAndLogin(`coord_v2_us4_${Date.now()}`);
+  });
+
+  it('cancels queued/running worker tasks, preserves completed outputs, and logs backend attempts', async () => {
+    const create = await server.inject({
+      method: 'POST',
+      url: '/api/coordinator-v2/runs',
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        question: 'Mock long running task',
+        backend: 'mock',
+        providers: ['mock'],
+        interactive: false,
+        mockScenario: 'long-running',
+      },
+    });
+    expect(create.statusCode).toBe(201);
+    const run = JSON.parse(create.payload).run;
+    expect(run.state).toBe('RUNNING');
+    expect(run.workerTasks.map((task: any) => task.state)).toContain('RUNNING');
+
+    const cancel = await server.inject({
+      method: 'POST',
+      url: `/api/coordinator-v2/runs/${run.id}/cancel`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { reason: 'operator requested stop' },
+    });
+    expect(cancel.statusCode).toBe(200);
+    const canceled = JSON.parse(cancel.payload).run;
+    expect(canceled.state).toBe('CANCELED');
+    expect(canceled.workerTasks.some((task: any) => task.state === 'COMPLETED' && task.resultSummary)).toBe(true);
+    expect(canceled.workerTasks.some((task: any) => task.state === 'CANCELED' && task.failureReason === 'operator requested stop')).toBe(true);
+
+    const logs = await server.inject({
+      method: 'GET',
+      url: `/api/coordinator-v2/runs/${run.id}/logs?tail=50`,
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(logs.statusCode).toBe(200);
+    const events = JSON.parse(logs.payload).logs.map((log: any) => log.event);
+    expect(events).toContain('coordinator_v2.backend.cancel_attempted');
+    expect(events).toContain('coordinator_v2.run.canceled');
+
+    const report = await server.inject({
+      method: 'GET',
+      url: `/api/coordinator-v2/runs/${run.id}/report`,
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(report.statusCode).toBe(200);
+    const reportBody = JSON.parse(report.payload).report;
+    expect(reportBody.workerSummaries.map((worker: any) => worker.state)).toContain('CANCELED');
+  });
+
+  it('keeps timed-out tasks distinguishable from canceled tasks in reports', async () => {
+    const create = await server.inject({
+      method: 'POST',
+      url: '/api/coordinator-v2/runs',
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        question: 'Timeout remains timeout',
+        backend: 'mock',
+        providers: ['mock'],
+        interactive: false,
+        timeoutMs: 1,
+        mockScenario: 'timeout',
+      },
+    });
+    expect(create.statusCode).toBe(201);
+    const run = JSON.parse(create.payload).run;
+    expect(run.workerTasks.map((task: any) => task.state)).toContain('TIMED_OUT');
+
+    const cancel = await server.inject({
+      method: 'POST',
+      url: `/api/coordinator-v2/runs/${run.id}/cancel`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { reason: 'cancel after timeout' },
+    });
+    expect(cancel.statusCode).toBe(200);
+    const canceled = JSON.parse(cancel.payload).run;
+    expect(canceled.workerTasks.map((task: any) => task.state)).toContain('TIMED_OUT');
+  });
+});

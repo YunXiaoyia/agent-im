@@ -67,4 +67,18 @@ describe('Coordinator V2 CLI US1', () => {
     expect(answer.gate.status).toBe('ANSWERED');
     expect(answer.run.state).toBe('COMPLETED');
   });
+
+  it('cancels a long-running mock run and prints canceled report fields', () => {
+    const run = JSON.parse(
+      runCli(['--question', 'CLI cancel scenario', '--backend', 'mock', '--providers', 'mock', '--mock-scenario', 'long-running', '--no-interactive', '--json'])
+    );
+    expect(run.state).toBe('RUNNING');
+
+    const canceled = JSON.parse(apiCli('cancel', [run.id, '--reason', 'operator stop', '--json']));
+    expect(canceled.state).toBe('CANCELED');
+    expect(canceled.workerTasks.map((task: any) => task.state)).toContain('CANCELED');
+
+    const report = JSON.parse(apiCli('report', [run.id, '--json']));
+    expect(report.workerSummaries.map((worker: any) => worker.state)).toContain('CANCELED');
+  });
 });

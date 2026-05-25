@@ -57,4 +57,31 @@ describe('Coordinator V2 execution backend contracts', () => {
       })
     ).rejects.toThrow(/unavailable/);
   });
+
+  it('records cancellation attempts for unfinished mock backend tasks', async () => {
+    const backend = new MockExecutionBackend({ fixture: 'cancellation' });
+    const parent = await backend.createParentTask({
+      runId: 'run-v2-cancel',
+      title: 'parent',
+      body: 'body',
+      provider: 'mock',
+      metadata: {},
+    });
+    const [worker] = await backend.createWorkerTasks([
+      {
+        runId: 'run-v2-cancel',
+        workerTaskId: 'worker-cancel',
+        parentBackendTaskId: parent.backendTaskId,
+        title: 'worker',
+        body: 'body',
+        provider: 'mock',
+        dependsOnBackendTaskIds: [],
+        idempotencyKey: 'worker-cancel',
+        metadata: {},
+      },
+    ]);
+    const result = await backend.cancel(worker.backendTaskId, 'operator stop');
+    expect(result.success).toBe(true);
+    expect((await backend.syncTask(worker.backendTaskId)).state).toBe('CANCELED');
+  });
 });

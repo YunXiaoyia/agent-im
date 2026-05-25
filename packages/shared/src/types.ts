@@ -895,7 +895,7 @@ export interface CreateCoordinatorRunV2Request {
   interactive?: boolean;
   idempotencyKey?: string;
   timeoutMs?: number;
-  mockScenario?: 'success' | 'backend-unavailable' | 'timeout' | 'partial-failure' | 'conflict' | 'gate';
+  mockScenario?: 'success' | 'backend-unavailable' | 'timeout' | 'partial-failure' | 'conflict' | 'gate' | 'long-running';
 }
 
 export interface ContinueCoordinatorRunV2Request {
