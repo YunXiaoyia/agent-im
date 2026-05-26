@@ -1,3 +1,5 @@
+import { stdin as input, stdout as output } from 'node:process';
+import { createInterface } from 'node:readline/promises';
 import {
   continueCoordinatorRunV2,
   createCoordinatorRunV2,
@@ -14,24 +16,36 @@ interface ParsedArgs {
   flags: Record<string, string | boolean>;
 }
 
+const DEFAULT_CLI_PROVIDERS = ['deepseek'];
+
 async function main() {
   const [command = 'run', ...rest] = process.argv.slice(2);
   const args = parseArgs(rest);
 
   switch (command) {
     case 'run': {
-      const question = stringFlag(args, 'question');
-      if (!question) throw new Error('--question is required');
-      const result = await createCoordinatorRunV2({
-        question,
-        backend: (stringFlag(args, 'backend') as any) || 'mock',
-        providers: splitProviders(stringFlag(args, 'providers')),
-        allowFallback: booleanFlag(args, 'allow-fallback'),
-        interactive: !booleanFlag(args, 'no-interactive'),
-        timeoutMs: numberFlag(args, 'timeout-ms'),
-        mockScenario: stringFlag(args, 'mock-scenario') as any,
-      });
+      const interactive = !booleanFlag(args, 'no-interactive');
+      const question = await resolveInitialQuestion(args, interactive);
+      const providers = runProviders(args);
+      const progress = startRunProgress(args, providers);
+      let result;
+      try {
+        result = await createCoordinatorRunV2({
+          question,
+          backend: (stringFlag(args, 'backend') as any) || 'mock',
+          providers,
+          allowFallback: booleanFlag(args, 'allow-fallback'),
+          interactive,
+          timeoutMs: numberFlag(args, 'timeout-ms'),
+          mockScenario: stringFlag(args, 'mock-scenario') as any,
+        });
+      } finally {
+        progress.stop();
+      }
       render(args, result.run, renderStatus);
+      if (interactive && !booleanFlag(args, 'json')) {
+        await runInteractiveSession(result.run.id);
+      }
       break;
     }
     case 'continue': {
@@ -191,6 +205,10 @@ function splitProviders(value?: string): string[] | undefined {
   return value?.split(',').map((provider) => provider.trim()).filter(Boolean);
 }
 
+function runProviders(args: ParsedArgs): string[] {
+  return splitProviders(stringFlag(args, 'providers')) ?? splitProviders(process.env.COORDINATOR_V2_DEFAULT_PROVIDERS) ?? DEFAULT_CLI_PROVIDERS;
+}
+
 function render(args: ParsedArgs, value: unknown, textRenderer: (value: unknown) => string): void {
   if (booleanFlag(args, 'json')) {
     console.log(JSON.stringify(value, null, 2));
@@ -201,18 +219,96 @@ function render(args: ParsedArgs, value: unknown, textRenderer: (value: unknown)
 
 function renderStatus(value: unknown): string {
   const run = value as Awaited<ReturnType<typeof getCoordinatorRunV2Status>>;
+  const finalReport = run.documents.find((document) => document.type === 'FINAL_REPORT');
+  const webArtifact = finalReport?.content?.match(/Created webpage artifact: ([^\n]+)/)?.[1];
   return [
     `Run: ${run.id}`,
     `Stage: ${run.stage}`,
     `State: ${run.state}`,
     `Documents: ${run.documents.map((document) => `${document.type}:${document.contentPath}`).join(', ') || 'none'}`,
-    `Workers: ${run.workerTasks.map((task) => `${task.id}:${task.state}:${task.backendTaskId || 'no-backend'}`).join(', ') || 'none'}`,
+    webArtifact ? `Web Artifact: ${webArtifact}` : null,
+    webArtifact ? `Open: xdg-open ${webArtifact}` : null,
+    finalReport?.content ? `PM Report:\n${finalReport.content}` : null,
+    `Workers: ${run.workerTasks.map((task) => `${task.id}:${task.state}:${task.provider}:${task.backendTaskId || 'no-backend'}`).join(', ') || 'none'}`,
     `Backend Parent: ${run.backendMappings.find((mapping) => mapping.role === 'PARENT')?.backendTaskId || run.backendParentTaskId || 'none'}`,
     `Provider: ${run.primaryProvider}`,
     `Fallback: ${run.fallbackState}`,
     `Final Report: ${run.finalReportDocumentId || 'none'}`,
     `Errors: ${[run.errorCode, run.errorMessage].filter(Boolean).join(' ') || 'none'}`,
-  ].join('\n');
+  ].filter((line): line is string => line !== null).join('\n');
+}
+
+function startRunProgress(args: ParsedArgs, providers: string[]) {
+  if (booleanFlag(args, 'json')) return { stop: () => undefined };
+  const isInteractiveOutput = output.isTTY;
+  const messages = [
+    `PM: received request. Provider=${providers.join(',') || 'mock'}, backend=${stringFlag(args, 'backend') || 'mock'}.`,
+    'PM: drafting SDD spec/plan/tasks and dispatching workers...',
+    providers.includes('mock') ? 'PM: mock workers are running locally...' : 'PM: workers are calling provider API; this can take a little while...',
+  ];
+  let index = 0;
+  output.write(`${messages[index++]}\n`);
+  const timer = setInterval(() => {
+    output.write(`${messages[Math.min(index, messages.length - 1)]}\n`);
+    index += 1;
+  }, isInteractiveOutput ? 3000 : 5000);
+  return {
+    stop: () => clearInterval(timer),
+  };
+}
+
+async function resolveInitialQuestion(args: ParsedArgs, interactive: boolean): Promise<string> {
+  const flagQuestion = stringFlag(args, 'question')?.trim();
+  if (flagQuestion) return flagQuestion;
+
+  if (!interactive && input.isTTY) {
+    throw new Error('--question is required when --no-interactive is used');
+  }
+
+  const rl = createInterface({ input, output, terminal: input.isTTY && !booleanFlag(args, 'json') });
+  try {
+    if (input.isTTY && !booleanFlag(args, 'json')) {
+      const answer = (await rl.question('Question: ')).trim();
+      if (!answer) throw new Error('question is required');
+      return answer;
+    }
+
+    for await (const line of rl) {
+      const question = line.trim();
+      if (question) return question;
+    }
+  } finally {
+    rl.close();
+  }
+
+  throw new Error('question is required');
+}
+
+async function runInteractiveSession(runId: string): Promise<void> {
+  if (!input.isTTY) return;
+
+  const rl = createInterface({ input, output, terminal: true });
+  output.write(`Interactive run ${runId}. Type /exit to leave.\n`);
+  try {
+    while (true) {
+      const text = (await rl.question('> ')).trim();
+      if (!text) continue;
+      if (text === '/exit' || text === 'exit' || text === 'quit') break;
+
+      const result = await continueCoordinatorRunV2(runId, { text, interactive: true });
+      output.write(
+        [
+          `Message: ${result.message.id}`,
+          `Stage: ${result.run.stage}`,
+          `State: ${result.run.state}`,
+          `Continuation: ${result.nextAction}`,
+          '',
+        ].join('\n')
+      );
+    }
+  } finally {
+    rl.close();
+  }
 }
 
 void main().catch((error) => {

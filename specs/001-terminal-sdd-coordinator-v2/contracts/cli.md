@@ -206,7 +206,7 @@ pnpm v2:providers [--json]
 
 ```bash
 pnpm v2:provider-health qwen [--model qwen-plus] [--json]
-pnpm v2:provider-health deepseek [--model deepseek-chat] [--json]
+pnpm v2:provider-health deepseek [--model deepseek-v4-flash] [--json]
 ```
 
 ### Output Fields

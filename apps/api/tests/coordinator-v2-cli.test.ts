@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 
-function runCli(args: string[]) {
+function runCli(args: string[], input?: string) {
   const output = execFileSync('pnpm', ['--silent', '--filter', 'api', 'v2:run', ...args], {
     cwd: process.cwd().replace(/\/apps\/api$/, ''),
     encoding: 'utf8',
     env: { ...process.env, NODE_ENV: 'test', VITEST: '1' },
+    input,
   });
   return output;
 }
@@ -62,6 +63,18 @@ describe('Coordinator V2 CLI US1', () => {
     expect(report.finalReport.contentPath).toContain('final-report.md');
     expect(report.artifacts.map((artifact: any) => artifact.type)).toContain('FINAL_REPORT');
     expect(report.workerSummaries).toHaveLength(3);
+  });
+
+  it('accepts the initial question from stdin when --question is omitted', () => {
+    const created = JSON.parse(runCli(['--backend', 'mock', '--providers', 'mock', '--json'], 'CLI stdin question\n'));
+    expect(created.id).toMatch(/^run_v2_/);
+    expect(created.messages.map((message: any) => message.content)).toContain('CLI stdin question');
+  });
+
+  it('defaults terminal worker provider to DeepSeek when --providers is omitted', () => {
+    const created = JSON.parse(runCli(['--question', 'CLI default provider', '--backend', 'mock', '--no-interactive', '--json']));
+    expect(created.primaryProvider).toBe('deepseek');
+    expect(created.workerTasks.every((task: any) => task.provider === 'deepseek')).toBe(true);
   });
 
   it('answers gates from the terminal and renders blocked/conflicted state', () => {

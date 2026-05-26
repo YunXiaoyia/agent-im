@@ -41,7 +41,7 @@ describe('Coordinator V2 provider list, health, and fallback policy', () => {
 
   it('returns non-secret health responses for Qwen and DeepSeek missing keys', async () => {
     const qwen = getCoordinatorV2ProviderHealth('qwen', 'qwen-plus');
-    const deepseek = getCoordinatorV2ProviderHealth('deepseek', 'deepseek-chat');
+    const deepseek = getCoordinatorV2ProviderHealth('deepseek', 'deepseek-v4-flash');
     expect(qwen.provider).toBe('qwen');
     expect(deepseek.provider).toBe('deepseek');
     expect(JSON.stringify([qwen, deepseek])).not.toMatch(/DASHSCOPE_API_KEY|DEEPSEEK_API_KEY|sk-/);
@@ -81,6 +81,6 @@ describe('Coordinator V2 provider list, health, and fallback policy', () => {
   it('exposes provider selection for mock/qwen/deepseek worker invoke compatibility', () => {
     expect(getCoordinatorV2ProviderHealth('mock', 'mock').available).toBe(true);
     expect(getCoordinatorV2ProviderHealth('qwen', 'qwen-plus').model).toBe('qwen-plus');
-    expect(getCoordinatorV2ProviderHealth('deepseek', 'deepseek-chat').model).toBe('deepseek-chat');
+    expect(getCoordinatorV2ProviderHealth('deepseek').model).toBe('deepseek-v4-flash');
   });
 });

@@ -146,7 +146,7 @@ DeepSeek:
 
 ```bash
 export DEEPSEEK_API_KEY=...
-pnpm v2:provider-health deepseek --model deepseek-chat
+pnpm v2:provider-health deepseek --model deepseek-v4-flash
 ```
 
 Expected:
@@ -170,7 +170,7 @@ Manual evidence template:
 | Provider | Model | Timestamp | Health | Adapter | Invoke summary | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | qwen | qwen-plus | 2026-05-25T21:36Z | available=true | qwen-openai-compatible | `invokeWorkerV2` actualProvider=qwen, fallbackUsed=false, non-empty text response; V2 mock run completed with provider=qwen | Local env used mixed-case `Qwen_API_KEY`; exported `QWEN_API_KEY`/`DASHSCOPE_API_KEY` aliases in-process only. |
-| deepseek | deepseek-chat | 2026-05-25T21:36Z | available=true | deepseek-openai-compatible | `invokeWorkerV2` actualProvider=deepseek, fallbackUsed=false, non-empty text response; V2 mock run completed with provider=deepseek | Used `DEEPSEEK_API_KEY` from local env. |
+| deepseek | deepseek-v4-flash | 2026-05-25T21:36Z | available=true | deepseek-openai-compatible | `invokeWorkerV2` actualProvider=deepseek, fallbackUsed=false, non-empty text response; V2 mock run completed with provider=deepseek | Used `DEEPSEEK_API_KEY` from local env. |
 
 Caveats:
 

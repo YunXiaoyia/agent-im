@@ -1,0 +1,5 @@
+# Tasks
+
+- Research
+- Implement
+- Validate

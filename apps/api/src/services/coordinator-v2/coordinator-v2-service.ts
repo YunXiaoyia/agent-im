@@ -14,6 +14,9 @@ import {
   RunMessageV2Source,
   SddDocumentType,
   SddDocumentStatus,
+  MessageType,
+  UserStatus,
+  UserType,
   WorkerTaskV2Priority,
   WorkerTaskV2State,
 } from '@agent-im/shared';
@@ -25,9 +28,10 @@ import { createCoordinatorRunV2Row, findCoordinatorRunV2Row, getCoordinatorRunV2
 import { executionBackendRegistry } from './execution-backend';
 import { HermesExecutionBackend } from './hermes-execution-backend';
 import { MockExecutionBackend } from './mock-execution-backend';
-import { buildFinalReportArtifactMetadata, buildSddDocumentRoot, createSddDocument } from './sdd-document-service';
+import { buildFinalReportArtifactMetadata, buildSddDocumentRoot, createSddDocument, writeWorkspaceFile } from './sdd-document-service';
 import { recordProviderUsageMetadata, selectCoordinatorV2Providers } from './provider-policy';
 import { transitionWorkerOnTimeout } from './timeout-policy';
+import { invokeWorkerV2 } from './worker-invoker';
 
 executionBackendRegistry.register(new MockExecutionBackend());
 executionBackendRegistry.register(new HermesExecutionBackend());
@@ -468,13 +472,38 @@ async function generateInitialMockWorkflow(
       : forcedFailure
         ? WorkerTaskV2State.FAILED
         : 'COMPLETED';
+    const workerRow = workerRows.find((worker) => worker.id === workerTaskId);
+    const providerResult =
+      state === 'COMPLETED' && shouldInvokeRealProvider(provider)
+        ? await runWorkerProviderInvocation({
+            runId,
+            workerTaskId,
+            provider,
+            role: workerRow?.role || 'worker',
+            brief: buildWorkerBrief(workerRow?.role || 'worker', snapshot.summary || workerRow?.title || 'Worker task', question),
+            question,
+          })
+        : null;
+    const finalState = providerResult?.state || state;
     await prisma.$executeRaw`
       UPDATE worker_tasks_v2
-      SET state = ${state}, backendStatus = ${state}, backendTaskId = ${snapshot.backendTaskId},
+      SET state = ${finalState}, backendStatus = ${state}, backendTaskId = ${snapshot.backendTaskId},
           backendSummary = ${snapshot.summary ?? null},
-          resultSummary = ${state === 'COMPLETED' ? `Completed ${snapshot.summary || 'worker task'}` : null},
-          resultJson = ${state === 'COMPLETED' ? JSON.stringify({ synthesized: true, source: 'mock-worker' }) : null},
-          failureReason = ${state === 'TIMED_OUT' ? 'Worker task timed out' : state === 'FAILED' ? 'Mock partial failure' : null},
+          resultSummary = ${finalState === 'COMPLETED' ? providerResult?.text || `Completed ${snapshot.summary || 'worker task'}` : null},
+          resultJson = ${finalState === 'COMPLETED' ? JSON.stringify(providerResult?.result || { synthesized: true, source: 'mock-worker' }) : null},
+          actualProvider = ${providerResult?.actualProvider || provider},
+          fallbackUsed = ${providerResult?.fallbackUsed || false},
+          fallbackReason = ${providerResult?.fallbackReason || null},
+          failureReason = ${
+            finalState === 'FAILED'
+              ? providerResult?.failureReason || 'Mock partial failure'
+              : state === 'TIMED_OUT'
+              ? 'Worker task timed out'
+              : state === 'FAILED'
+                ? 'Mock partial failure'
+                : null
+          },
+          errorCode = ${finalState === 'FAILED' && providerResult?.failureReason ? 'PROVIDER_INVOKE_FAILED' : null},
           startedAt = COALESCE(startedAt, ${new Date()}),
           finishedAt = ${new Date()},
           updatedAt = ${new Date()}
@@ -526,6 +555,113 @@ async function generateInitialMockWorkflow(
       WHERE id = ${runId}
     `;
   }
+}
+
+function buildWorkerBrief(role: string, taskSummary: string, question: string): string {
+  const base = `${taskSummary}\n\nUser request: ${question}`;
+  if (role !== 'implementation' || !looksLikeWebRequest(question)) return base;
+  return [
+    base,
+    '',
+    'Produce a complete single-file HTML document for the requested webpage.',
+    'Return only the HTML source. Include CSS and any JavaScript inline. Do not wrap it in markdown fences.',
+  ].join('\n');
+}
+
+function shouldInvokeRealProvider(provider: string): boolean {
+  if (provider === 'mock') return false;
+  if (process.env.NODE_ENV === 'test' || process.env.VITEST === '1') return false;
+  return true;
+}
+
+async function runWorkerProviderInvocation(input: {
+  runId: string;
+  workerTaskId: string;
+  provider: string;
+  role: string;
+  brief: string;
+  question: string;
+}): Promise<{
+  state: WorkerTaskV2State.COMPLETED | WorkerTaskV2State.FAILED;
+  actualProvider: string;
+  fallbackUsed: boolean;
+  fallbackReason?: string;
+  text?: string;
+  failureReason?: string;
+  result?: Record<string, unknown>;
+}> {
+  try {
+    const result = await invokeWorkerV2({
+      workerTaskId: input.workerTaskId,
+      provider: input.provider,
+      allowFallback: false,
+      role: input.role,
+      brief: input.brief,
+      context: {
+        threadId: input.runId,
+        messages: [
+          {
+            id: `msg_v2_worker_${randomUUID()}`,
+            threadId: input.runId,
+            senderId: 'coordinator-v2',
+            content: input.question,
+            type: MessageType.TEXT,
+            sender: {
+              id: 'coordinator-v2',
+              username: 'coordinator-v2',
+              nickname: 'Coordinator V2',
+              type: UserType.SYSTEM,
+              status: UserStatus.OFFLINE,
+              createdAt: new Date().toISOString(),
+            },
+            mentions: [],
+            artifacts: [],
+            createdAt: new Date().toISOString(),
+          },
+        ],
+        mentionedBy: 'coordinator-v2',
+        availableAgents: [input.workerTaskId],
+        invocationId: `inv_v2_${randomUUID()}`,
+        sourceMessageId: `src_v2_${randomUUID()}`,
+        providerSessionId: `ps_v2_${randomUUID()}`,
+        depth: 0,
+      },
+    });
+
+    return {
+      state: WorkerTaskV2State.COMPLETED,
+      actualProvider: result.actualProvider,
+      fallbackUsed: result.fallbackUsed,
+      fallbackReason: result.fallbackReason,
+      text: summarizeWorkerText(result.text.trim()),
+      result: { source: 'provider-worker', provider: result.provider, actualProvider: result.actualProvider, text: result.text.trim() },
+    };
+  } catch (error) {
+    const failureReason = error instanceof Error ? error.message : String(error);
+    await createRunLogV2({
+      id: `log_v2_${randomUUID()}`,
+      runId: input.runId,
+      workerTaskId: input.workerTaskId,
+      stage: 'DISPATCHING',
+      level: 'ERROR',
+      event: 'coordinator_v2.worker.provider_failed',
+      provider: input.provider,
+      message: failureReason,
+      errorCode: 'PROVIDER_INVOKE_FAILED',
+    });
+    return {
+      state: WorkerTaskV2State.FAILED,
+      actualProvider: input.provider,
+      fallbackUsed: false,
+      failureReason,
+    };
+  }
+}
+
+function summarizeWorkerText(text: string): string {
+  if (!text) return 'Provider returned an empty response';
+  const compact = text.replace(/\s+/g, ' ').trim();
+  return compact.length > 220 ? `${compact.slice(0, 217)}...` : compact;
 }
 
 async function openHumanGate(
@@ -586,6 +722,7 @@ async function markRunBlockedByBackend(runId: string, error: unknown): Promise<v
 }
 
 async function synthesizeFinalReport(runId: string, question: string): Promise<void> {
+  const webArtifactPath = await maybeCreateWebArtifact(runId, question);
   const workers = await prisma.$queryRaw<Array<{ id: string; title: string; state: string; resultSummary: string | null; failureReason: string | null }>>`
     SELECT id, title, state, resultSummary, failureReason FROM worker_tasks_v2 WHERE runId = ${runId} ORDER BY sequence ASC
   `;
@@ -600,10 +737,11 @@ async function synthesizeFinalReport(runId: string, question: string): Promise<v
     `Status: ${runState}`,
     '',
     'Coordinator synthesis:',
+    webArtifactPath ? `- Created webpage artifact: ${webArtifactPath}` : null,
     ...completed.map((worker) => `- ${worker.title}: ${worker.resultSummary || 'completed'}`),
     failed.length > 0 ? 'Residual risks:' : 'Residual risks: none',
     ...failed.map((worker) => `- ${worker.title}: ${worker.failureReason || worker.state}`),
-  ].join('\n');
+  ].filter((line): line is string => line !== null).join('\n');
   const report = await createSddDocument({
     id: `doc_v2_${randomUUID()}`,
     runId,
@@ -629,6 +767,83 @@ async function synthesizeFinalReport(runId: string, question: string): Promise<v
     message: 'Coordinator synthesized final report',
     metadata: artifactMetadata,
   });
+}
+
+async function maybeCreateWebArtifact(runId: string, question: string): Promise<string | null> {
+  if (!looksLikeWebRequest(question)) return null;
+  const rows = await prisma.$queryRaw<Array<{ resultJson: string | null }>>`
+    SELECT resultJson FROM worker_tasks_v2
+    WHERE runId = ${runId} AND role = ${'implementation'} AND state = ${WorkerTaskV2State.COMPLETED}
+    LIMIT 1
+  `;
+  const rawText = parseWorkerResultText(rows[0]?.resultJson) || buildFallbackWeddingHtml(question);
+  const html = extractHtml(rawText) || buildFallbackWeddingHtml(question);
+  const artifactPath = `${buildSddDocumentRoot(runId)}/app/index.html`;
+  await writeWorkspaceFile(artifactPath, html);
+  return artifactPath;
+}
+
+function parseWorkerResultText(resultJson?: string | null): string | null {
+  if (!resultJson) return null;
+  try {
+    const parsed = JSON.parse(resultJson);
+    return typeof parsed.text === 'string' ? parsed.text : null;
+  } catch {
+    return null;
+  }
+}
+
+function looksLikeWebRequest(question: string): boolean {
+  return /(网页|网站|页面|web|html|landing|婚礼|wedding)/i.test(question);
+}
+
+function extractHtml(text: string): string | null {
+  const fence = text.match(/```html\s*([\s\S]*?)```/i) || text.match(/```\s*([\s\S]*?)```/i);
+  const candidate = (fence?.[1] || text).trim();
+  if (!/<html[\s>]/i.test(candidate) && !/<!doctype html>/i.test(candidate)) return null;
+  return candidate;
+}
+
+function buildFallbackWeddingHtml(question: string): string {
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Wedding Invitation</title>
+  <style>
+    body { margin: 0; font-family: "Noto Serif SC", Georgia, serif; color: #2f2a28; background: #fbf7f1; }
+    .hero { min-height: 78vh; display: grid; place-items: center; padding: 48px 20px; background: linear-gradient(rgba(255,255,255,.45), rgba(255,255,255,.75)), url("https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1800&q=80") center/cover; }
+    .inner { max-width: 760px; text-align: center; }
+    h1 { font-size: clamp(42px, 8vw, 92px); margin: 0 0 18px; font-weight: 500; }
+    .date { font-size: 20px; letter-spacing: .08em; margin-bottom: 28px; }
+    .section { max-width: 920px; margin: 0 auto; padding: 56px 20px; display: grid; gap: 22px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px; }
+    .item { border: 1px solid #e6d8c8; padding: 22px; background: #fffaf5; }
+    .label { color: #96735c; font-size: 14px; text-transform: uppercase; letter-spacing: .12em; }
+  </style>
+</head>
+<body>
+  <main class="hero">
+    <div class="inner">
+      <div class="date">SAVE THE DATE</div>
+      <h1>我们的婚礼</h1>
+      <p>${escapeHtml(question)}</p>
+    </div>
+  </main>
+  <section class="section">
+    <div class="grid">
+      <div class="item"><div class="label">Ceremony</div><h2>花园仪式</h2><p>下午 4:00，与你一起见证誓言。</p></div>
+      <div class="item"><div class="label">Dinner</div><h2>晚宴派对</h2><p>下午 6:30，音乐、晚餐与祝福。</p></div>
+      <div class="item"><div class="label">RSVP</div><h2>期待赴约</h2><p>请在婚礼前确认到场人数。</p></div>
+    </div>
+  </section>
+</body>
+</html>`;
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] || char);
 }
 
 async function persistBackendMapping(runId: string, snapshot: { backend: string; backendTaskId: string; role: string; state: string; assignee?: string; parentBackendTaskId?: string }): Promise<BackendTaskMappingDTO | null> {

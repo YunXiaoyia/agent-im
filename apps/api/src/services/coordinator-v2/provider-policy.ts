@@ -5,7 +5,7 @@ import { redactCoordinatorV2Value } from './coordinator-v2-logs';
 const DEFAULT_MODELS: Record<string, string> = {
   mock: 'mock',
   qwen: 'qwen-plus',
-  deepseek: 'deepseek-chat',
+  deepseek: 'deepseek-v4-flash',
 };
 
 export interface ProviderSelectionInput {

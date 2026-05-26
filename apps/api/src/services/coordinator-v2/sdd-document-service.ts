@@ -1,3 +1,5 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { SddDocumentStatus, SddDocumentType } from '@agent-im/shared';
 import { prisma } from '../../prisma';
 import { SddDocumentRow, mapSddDocumentRow } from './coordinator-v2-repo';
@@ -45,6 +47,9 @@ export async function createSddDocument(input: UpsertSddDocumentInput) {
   const version = rows[0]?.version ?? 1;
   const contentPath = input.contentPath ?? buildSddDocumentContentPath(input.runId, input.type, version);
   const now = new Date();
+  if (input.content) {
+    await writeWorkspaceFile(contentPath, input.content);
+  }
 
   await prisma.$executeRaw`
     INSERT INTO sdd_documents (
@@ -72,6 +77,26 @@ export async function createSddDocument(input: UpsertSddDocumentInput) {
     SELECT * FROM sdd_documents WHERE id = ${input.id} LIMIT 1
   `;
   return mapSddDocumentRow(created[0]);
+}
+
+export async function writeWorkspaceFile(relativePath: string, content: string): Promise<void> {
+  const workspaceRoot = findWorkspaceRoot(process.cwd());
+  const absolutePath = path.resolve(workspaceRoot, relativePath);
+  if (!absolutePath.startsWith(workspaceRoot + path.sep)) {
+    throw new Error('SDD document path must stay inside the workspace');
+  }
+
+  await mkdir(path.dirname(absolutePath), { recursive: true });
+  await writeFile(absolutePath, content, 'utf8');
+}
+
+function findWorkspaceRoot(start: string): string {
+  let current = path.resolve(start);
+  while (current !== path.dirname(current)) {
+    if (path.basename(current) === 'agent-im') return current;
+    current = path.dirname(current);
+  }
+  return path.resolve(start, '../..');
 }
 
 export function buildFinalReportArtifactMetadata(runId: string, documentId: string, contentPath: string) {
