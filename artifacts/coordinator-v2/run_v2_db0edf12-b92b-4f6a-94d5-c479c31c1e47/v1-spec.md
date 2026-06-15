@@ -1,3 +1,0 @@
-# Spec
-
-Mock conflict scenario

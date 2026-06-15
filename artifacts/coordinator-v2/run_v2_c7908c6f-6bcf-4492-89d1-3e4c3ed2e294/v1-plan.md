@@ -1,3 +1,0 @@
-# Plan
-
-Mock coordinator plan.

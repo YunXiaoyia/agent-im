@@ -1,3 +1,0 @@
-# Spec
-
-CLI gate scenario

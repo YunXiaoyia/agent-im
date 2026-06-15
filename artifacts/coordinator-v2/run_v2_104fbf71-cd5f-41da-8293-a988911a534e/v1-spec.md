@@ -1,3 +1,0 @@
-# Spec
-
-Timeout remains timeout
