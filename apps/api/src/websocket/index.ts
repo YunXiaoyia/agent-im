@@ -1,7 +1,17 @@
 import { Server as HttpServer } from 'http';
 import { Server as SocketIOServer, Socket } from 'socket.io';
 import jwt from 'jsonwebtoken';
-import { AgentInvocationOrigin, ClientToServerEvents, InterServerEvents, ServerToClientEvents, SocketData } from '@agent-im/shared';
+import {
+  AgentInvocationOrigin,
+  ClientToServerEvents,
+  CoordinatorRunV2DTO,
+  HumanGateV2DTO,
+  InterServerEvents,
+  RunLogV2DTO,
+  RunMessageV2DTO,
+  ServerToClientEvents,
+  SocketData,
+} from '@agent-im/shared';
 import { getConfig } from '../config';
 import { createAuditLog } from '../services/audit-log';
 import { cancelInvocation, getInvocation, sendUserMessage } from '../services/agent-dispatcher';
@@ -41,6 +51,22 @@ export function getSocketServer(): SocketServerEmitter | null {
 
 export function setSocketServerForTesting(emitter: SocketServerEmitter | null): void {
   ioEmitter = emitter;
+}
+
+export function emitCoordinatorV2Update(run: CoordinatorRunV2DTO, changed: Array<'run' | 'document' | 'task' | 'gate' | 'backend' | 'provider' | 'report'>): void {
+  ioEmitter?.to(`coordinator-v2:${run.id}`).emit('coordinator-v2:update', { run, changed });
+}
+
+export function emitCoordinatorV2Message(runId: string, message: RunMessageV2DTO): void {
+  ioEmitter?.to(`coordinator-v2:${runId}`).emit('coordinator-v2:message', { runId, message });
+}
+
+export function emitCoordinatorV2Log(runId: string, log: RunLogV2DTO): void {
+  ioEmitter?.to(`coordinator-v2:${runId}`).emit('coordinator-v2:log', { runId, log });
+}
+
+export function emitCoordinatorV2Gate(runId: string, gate: HumanGateV2DTO): void {
+  ioEmitter?.to(`coordinator-v2:${runId}`).emit('coordinator-v2:gate', { runId, gate });
 }
 
 export function verifySocketToken(token?: string): { userId: string; username: string; type: string } {

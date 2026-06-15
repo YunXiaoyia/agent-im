@@ -1,0 +1,3 @@
+# Spec
+
+CLI cancel scenario

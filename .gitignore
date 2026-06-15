@@ -22,6 +22,7 @@ logs/
 npm-debug.log*
 pnpm-debug.log*
 .agent-im-runs/
+.ai-loop/
 
 # Testing
 coverage/
@@ -42,3 +43,6 @@ Thumbs.db
 .specify/
 .agents/
 AGENTS.md
+
+# Local reference links for SDD context
+docs/references/

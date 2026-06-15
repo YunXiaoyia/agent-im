@@ -26,14 +26,23 @@ export async function messageRoutes(app: FastifyInstance) {
     }
 
     if (explicitMentions.length > 0) {
-      const memberCount = await prisma.threadMember.count({
+      const mentionedUsers = await prisma.user.findMany({
+        where: { id: { in: explicitMentions } },
+        select: { id: true, type: true },
+      });
+      const mentionedUserIds = new Set(mentionedUsers.map((user) => user.id));
+      const agentMentionIds = new Set(mentionedUsers.filter((user) => user.type === 'AGENT').map((user) => user.id));
+      const memberRows = await prisma.threadMember.findMany({
         where: {
           threadId,
           userId: { in: explicitMentions },
         },
+        select: { userId: true },
       });
+      const memberIds = new Set(memberRows.map((member) => member.userId));
+      const invalidMentions = explicitMentions.filter((mentionId) => !mentionedUserIds.has(mentionId) || (!memberIds.has(mentionId) && !agentMentionIds.has(mentionId)));
 
-      if (memberCount !== explicitMentions.length) {
+      if (invalidMentions.length > 0) {
         return reply.status(400).send({ error: 'Mentions must be members of the thread' });
       }
     }
